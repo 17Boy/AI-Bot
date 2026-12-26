@@ -12,8 +12,10 @@ import type {
   CompactionSource,
   CompactionStatusView,
   DocQuote,
+  MessageKind,
   MessageNoteItem,
   MessageQuote,
+  MessageRole,
   MessagesPage,
   MessageView,
   ProviderAuthMethod,
@@ -38,6 +40,72 @@ export interface RuntimeProviderInput {
   authMethod: ProviderAuthMethod;
   apiKey: string;
   models: Array<ProviderModel & { reasoning?: boolean }>;
+}
+
+/** 主 Bot 历史检索输入（history_search 工具）：只查本人主会话用户可见消息 */
+export interface HistorySearchInput {
+  /** 关键词（空白分隔多词 AND，大小写不敏感子串）；空/省略时按角色或时间范围列消息 */
+  query?: string;
+  /** 角色过滤；省略为全部 */
+  role?: MessageRole;
+  /** 起始时间（含），YYYY-MM-DD（本地日 00:00）或 ISO 时间 */
+  from?: string;
+  /** 结束时间（不含），格式同 from */
+  to?: string;
+  /** 最多返回命中条数，默认 10、上限 20 */
+  limit?: number;
+  /** 翻页游标（消息 id）：只取该消息之前（更早）的命中；取上次结果的 nextBefore 可继续往前查 */
+  before?: string;
+  /** 命中前后各取几条相邻消息，0–3，默认 0 */
+  context?: number;
+  /** 精确定位单条消息查看原文（与过滤条件互斥，优先处理） */
+  messageId?: string;
+}
+
+export interface HistorySnippet {
+  id: string;
+  time: string;
+  role: MessageRole;
+  kind: MessageKind;
+  /** 截断后的可见文本片段；超出上限以 … 结尾 */
+  excerpt: string;
+  /** 原展示文本字符数 */
+  chars: number;
+  truncated: boolean;
+}
+
+export interface HistoryHit extends HistorySnippet {
+  /** 命中之前的相邻消息（升序、最多 context 条） */
+  before: HistorySnippet[];
+  /** 命中之后的相邻消息（升序、最多 context 条） */
+  after: HistorySnippet[];
+}
+
+export interface HistorySearchResult {
+  hits: HistoryHit[];
+  /** 满足条件的命中总数（before 游标之前；messageId 模式为 1） */
+  totalHits: number;
+  /** 是否还有更早的命中未返回 */
+  hasMore: boolean;
+  /** 继续向更早翻页时传给 before 的消息 id（本次最旧命中） */
+  nextBefore?: string;
+  /** 本人主会话当前用户可见消息总数 */
+  totalMessages: number;
+  contextRequested: number;
+  budgetChars: number;
+  usedChars: number;
+  omitted: {
+    /** 受 limit 限制未返回的命中数 */
+    byLimit: number;
+    /** 受字符预算限制未尝试的命中数 */
+    byBudget: number;
+    /** 返回命中中片段被截断的条数 */
+    truncatedHits: number;
+    /** 返回前后文中片段被截断的条数 */
+    truncatedContext: number;
+    /** 前后文因预算未返回的条数 */
+    omittedContext: number;
+  };
 }
 
 /** runtime 发出的 watch 事件（不含 seq，由 bot-core 服务层分配序号） */
@@ -226,6 +294,11 @@ export interface BotRuntime {
   getMessagesByIds(ids: string[]): Promise<Map<string, MessageView>>;
   /** 搜索全部历史消息（文本与附件名，大小写不敏感）；空查询返回最新 limit 条 */
   searchMessages(input: { query: string; limit?: number }): Promise<MessageView[]>;
+  /**
+   * 按需检索本人主会话的用户可见历史消息（跨全部压缩保留的原始历史）：
+   * 关键词/角色/时间过滤、按需前后文、有限结果与续查游标；只读，不返回内部输入或其他会话内容。
+   */
+  searchHistory(input: HistorySearchInput): Promise<HistorySearchResult>;
 
   // ---- 状态 ----
   getStatus(): { status: BotStatus; workers: number };

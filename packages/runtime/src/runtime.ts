@@ -53,6 +53,8 @@ import type {
   BackgroundTaskInfo,
   BotInputDraft,
   BotRuntime,
+  HistorySearchInput,
+  HistorySearchResult,
   OpenBotRuntimeOptions,
   ResumeResult,
   RuntimeEvent,
@@ -77,6 +79,7 @@ import {
   projectAll,
   type PeerRef,
 } from "./entries.ts";
+import { searchProjectedHistory } from "./history-search.ts";
 import { TASK_KIND } from "./kinds.ts";
 import { UsageStore, wrapModelsWithUsage } from "./usage.ts";
 import { ProviderManager } from "./providers.ts";
@@ -1217,6 +1220,13 @@ export class Runtime implements BotRuntime {
       return haystack.toLowerCase().includes(q);
     });
     return hits.slice(-limit);
+  }
+
+  async searchHistory(input: HistorySearchInput): Promise<HistorySearchResult> {
+    // 只读本人主会话全部原始 entries 的用户可见投影（跨多次压缩），不暴露内部输入、Worker 会话或原始记录
+    const entries = await this.allRootEntries();
+    const all = projectAll(entries);
+    return searchProjectedHistory(all, input);
   }
 
   async getMessage(messageId: string): Promise<MessageView | null> {
