@@ -303,7 +303,7 @@ function routineManage(host: CoreHost, botId: string): ToolRegistration {
   return defineTool({
     name: "routine_manage",
     description:
-      "创建、修改、启停、删除或立即运行 Routine。create 需要 name、schedule、prompt。schedule 写法：每天 HH:MM、每周X HH:MM、每小时、每 N 分钟、每 N 小时、每 N 天 HH:MM、N 分钟后、YYYY-MM-DD HH:MM（一次性）。prompt 为到期时提交给 Bot 的消息。",
+      "创建、修改、启停、删除或立即运行 Routine。create 需要 name、schedule、prompt。schedule 写法：每天 HH:MM、每周X HH:MM、每小时、每 N 分钟、每 N 小时、每 N 天 HH:MM、N 分钟后、YYYY-MM-DD HH:MM（一次性）。prompt 为到期时提交给 Bot 的消息：建议 200 字以内，只写目标、必要约束与什么情况下通知用户；已有 Skill 直接引用，不重复其中的步骤、参数与业务规则。",
     parameters: obj({ action: oneOf(["create", "update", "toggle", "delete", "run_now"] as const), id: opt(str()), name: opt(str()), schedule: opt(str()), prompt: opt(str()), enabled: opt(bool()) }),
     execute: async (args) => {
       try {
