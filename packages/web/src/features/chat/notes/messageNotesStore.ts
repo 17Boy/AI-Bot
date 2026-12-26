@@ -194,7 +194,8 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
     get().patchBot(botId, {
       panelOpen: open,
       editing: open ? (get().bots[botId]?.editing ?? null) : null,
-      ...(open ? { sheet: "half" as const } : {}),
+      // 新打开时清掉上次的当前条，列表从第一条开始显示（定位某条仍走 openNotesPanel 带 id）
+      ...(open ? { sheet: "half" as const, activeId: null } : {}),
     }),
   togglePanel: (botId) => {
     const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
@@ -272,7 +273,8 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
       lastAttempt: undefined,
       activeId: null,
       editing: null,
-      ...(sent.touch ? { panelOpen: false } : {}),
+      // 手机：发送成功即收起弹层并退出批注模式，回到普通聊天（桌面固定面板保持打开，无批注模式）
+      ...(sent.touch ? { panelOpen: false, mode: false } : {}),
     });
   },
   restoreAttempt: (botId, sent) => {

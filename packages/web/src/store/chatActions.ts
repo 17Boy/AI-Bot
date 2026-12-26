@@ -300,6 +300,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
 
   /**
    * 普通消息批注合并发送：批注（可跨多条消息）+ 可选整体回复 + 可选附件合成一条消息。
+   * `notes` 为空表示只发整体回复（不带 messageNotes 的普通消息）。
    * 独立于主输入框草稿（不清 bot.draft / draftQuote / draftFiles），发送成功后本地先插入这条消息。
    */
   const sendMessageNotes = async (
@@ -325,7 +326,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     const response = await api.sendMessage(serverRef(server), botId, {
       text: payload.text,
       attachments: inputs.length ? inputs : undefined,
-      messageNotes: payload.notes,
+      ...(payload.notes.length ? { messageNotes: payload.notes } : {}),
       requestId: payload.requestId,
     });
     const message: MessageView = {
@@ -334,7 +335,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       role: "user",
       kind: "message",
       text: payload.text,
-      messageNotes: payload.notes,
+      ...(payload.notes.length ? { messageNotes: payload.notes } : {}),
       ...(optimistic.length ? { attachments: optimistic } : {}),
     };
     set((s) => {

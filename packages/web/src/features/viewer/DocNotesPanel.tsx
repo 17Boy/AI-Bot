@@ -22,9 +22,9 @@ import { NoteEditor } from "../notes/NoteEditor";
 import { QuickNoteEditor } from "../notes/QuickNoteEditor";
 import { clearDialogFit, fitDialogToVisualViewport } from "../notes/noteViewport";
 
-/** 移动端弹层：收起态外露的把手高度，默认高度与上滑后高度占可视高度的比例 */
+/** 移动端弹层：收起态外露的把手高度，默认高度（方案 A 清单式一次看全 80%）与上滑后高度占可视高度的比例 */
 const SHEET_PEEK = 64;
-const SHEET_HALF = 0.6;
+const SHEET_HALF = 0.8;
 const SHEET_FULL = 0.92;
 /** 拖动超过这个距离（px）才算拖拽而不是点击 */
 const DRAG_SLOP = 6;
@@ -51,17 +51,24 @@ const statusOf = (note: DocNoteView) =>
 
 function NoteItem({
   note,
+  number,
   botId,
   docKey,
   active,
+  expanded,
+  onExpand,
   onLocate,
   onRetry,
   touch,
 }: {
   note: DocNoteView;
+  /** 在待发列表中的序号（移动端清单式条目的角标） */
+  number: number;
   botId: string;
   docKey: string;
   active: boolean;
+  expanded: boolean;
+  onExpand: () => void;
   onLocate: (id: string) => void;
   onRetry: () => void;
   touch: boolean;
@@ -111,6 +118,117 @@ function NoteItem({
     </>
   );
 
+  const editBlock = (
+    <div onClick={(e) => e.stopPropagation()}>
+      <NoteEditor
+        excerpt={note.excerpt}
+        value={editing?.comment ?? ""}
+        autoFocus
+        submitLabel="保存"
+        onChange={setEditingComment}
+        onSubmit={(latest) => saveEditing(latest)}
+        onCancel={cancelEditing}
+      />
+    </div>
+  );
+  const longComment = Array.from(note.comment).length > 60;
+
+  // 移动端方案 A：清单式条目（序号 + 两行原文 + 三行意见，右侧编辑删除，长意见按需展开）
+  if (touch) {
+    return (
+      <div
+        className={`docNote${active ? " active" : ""}`}
+        data-note={note.id}
+        data-status={note.status}
+        data-replied={note.replied ? "true" : undefined}
+        onClick={() => onLocate(note.id)}
+      >
+        <button
+          type="button"
+          className="docNoteTop"
+          aria-label={`定位原文：${note.excerpt || note.comment || "整篇"}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onLocate(note.id);
+          }}
+        >
+          <span className="docNum">{number}</span>
+          <span className="docQ">{note.excerpt || "整篇"}</span>
+        </button>
+        {draftActions && (
+          <div className="docNoteActs" onClick={(e) => e.stopPropagation()}>
+            {draftActions}
+          </div>
+        )}
+        {isEditing ? (
+          editBlock
+        ) : (
+          <>
+            <div className={`docC${note.comment ? "" : " none"}${expanded ? " full" : ""}`}>
+              {note.comment || "只选了原文，未写意见"}
+            </div>
+            {longComment && !expanded && (
+              <button
+                type="button"
+                className="docMore"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onExpand();
+                }}
+              >
+                展开
+              </button>
+            )}
+            {note.status === "failed" && (
+              <div className="docBad">
+                <span>发送失败</span>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRetry();
+                  }}
+                >
+                  重试
+                </button>
+              </div>
+            )}
+            {note.status === "sending" && <div className="docBad muted">正在发送</div>}
+            {note.missing && <div className="docBad muted">原文已变化</div>}
+            {note.replied && (
+              <div className="docNoteReply">
+                <span className="docNoteReplyText">{note.replyPreview}</span>
+                <div className="docNoteLinks">
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      jump(note.replyId);
+                    }}
+                  >
+                    查看回复
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      jump(note.messageId);
+                    }}
+                  >
+                    在对话中查看
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       className={`docNote${active ? " active" : ""}`}
@@ -145,17 +263,7 @@ function NoteItem({
         </div>
       )}
       {isEditing ? (
-        <div onClick={(e) => e.stopPropagation()}>
-          <NoteEditor
-            excerpt={note.excerpt}
-            value={editing?.comment ?? ""}
-            autoFocus
-            submitLabel="保存"
-            onChange={setEditingComment}
-            onSubmit={(latest) => saveEditing(latest)}
-            onCancel={cancelEditing}
-          />
-        </div>
+        editBlock
       ) : (
         <>
           {note.excerpt ? (
@@ -243,6 +351,10 @@ export function DocNotesPanel({
   const [typing, setTyping] = useState(false);
   // 不选文单独发送整体回复时列表没有 sending 态可挂，单独用本地标记防重复提交
   const [replySending, setReplySending] = useState(false);
+  // 失败后递增，触发列表把失败条目滚入可视区
+  const [failTick, setFailTick] = useState(0);
+  // 手机清单式列表：长意见按条展开（只影响展示）
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -425,6 +537,12 @@ export function DocNotesPanel({
       ?.scrollIntoView({ block: "nearest" });
   }, [editing?.id]);
 
+  // 发送失败后把失败条目滚进可视区（手机列表较长时失败条不在首屏）
+  useEffect(() => {
+    if (!failTick) return;
+    listRef.current?.querySelector<HTMLElement>('.docNote[data-status="failed"]')?.scrollIntoView({ block: "nearest" });
+  }, [failTick]);
+
   // 文档高亮 → 面板滚到该条
   const listTick = useDocNotes((s) => s.listTick);
   useEffect(() => {
@@ -479,15 +597,44 @@ export function DocNotesPanel({
           setReplyOpen(docKey, false);
         }
         showToast("已发送");
+        // 手机弹层占掉大半屏，发送成功后收起回到原文继续读（桌面固定面板保持打开）
+        if (touch) closePanel();
       } catch {
-        if (ids.length) setStatus(docKey, ids, "failed");
+        if (ids.length) {
+          setStatus(docKey, ids, "failed");
+          setFailTick((n) => n + 1);
+        }
         showToast("发送失败");
       } finally {
         setReplySending(false);
       }
     },
-    [botId, docKey, item, replySending, sendDocQuote, setStatus, setReply, setReplyOpen, showToast],
+    [botId, closePanel, docKey, item, replySending, sendDocQuote, setStatus, setReply, setReplyOpen, showToast, touch],
   );
+
+  /** 只发整体回复：不选文、不带批注条目，单独针对整份文档发一条（草稿保留） */
+  const sendReplyOnly = useCallback(async () => {
+    const text = (useDocNotes.getState().reply[docKey] ?? "").trim();
+    if (!text || replySending || notes.some((note) => note.status === "sending")) return;
+    setReplySending(true);
+    try {
+      await sendDocQuote(
+        botId,
+        { path: item.path || "", name: item.name || "文档", items: [] },
+        text,
+      );
+      if ((useDocNotes.getState().reply[docKey] ?? "").trim() === text) {
+        setReply(docKey, "");
+        setReplyOpen(docKey, false);
+      }
+      showToast("已发送");
+      if (touch) closePanel();
+    } catch {
+      showToast("发送失败");
+    } finally {
+      setReplySending(false);
+    }
+  }, [botId, closePanel, docKey, item, notes, replySending, sendDocQuote, setReply, setReplyOpen, showToast, touch]);
 
   const quickOverlay = quickHere ? (
     <QuickNoteEditor
@@ -593,21 +740,30 @@ export function DocNotesPanel({
         </button>
       )}
       <div className="docNotesHead">
-        <strong className="grow">批注</strong>
+        <strong className={touch ? undefined : "grow"}>批注</strong>
+        {touch && notes.length > 0 && <span className="docCount">{notes.length} 条</span>}
+        {touch && <span className="grow" />}
         <button type="button" className="ib" title="收起批注" aria-label="收起批注" onClick={closePanel}>
           <Icon name="x" />
         </button>
       </div>
       <div className="docNotesList" ref={listRef}>
         {!notes.length && <div className="docNotesEmpty">还没有批注</div>}
-        {notes.map((note) => (
+        {notes.map((note, index) => (
           <NoteItem
             key={note.id}
             note={note}
+            number={index + 1}
             botId={botId}
             docKey={docKey}
             active={activeId === note.id}
-            onLocate={(id) => setActive(id, "list")}
+            expanded={!!expanded[note.id]}
+            onExpand={() => setExpanded((prev) => ({ ...prev, [note.id]: true }))}
+            onLocate={(id) => {
+              setActive(id, "list");
+              // 手机点条目即回到原文看高亮位置，弹层收起；桌面固定面板保持打开
+              if (touch) closePanel();
+            }}
             onRetry={() => void send(notes.filter((item) => item.status === "failed"))}
             touch={touch}
           />
@@ -615,7 +771,7 @@ export function DocNotesPanel({
       </div>
       {(!typing || !editing) && (
         <div className="docNotesFoot">
-          {replyOpen && (
+          {(touch || replyOpen) && (
             <textarea
               className="docNotesReply"
               rows={1}
@@ -626,21 +782,41 @@ export function DocNotesPanel({
             />
           )}
           <div className="docNotesRow">
-            <button
-              type="button"
-              className="secondary"
-              aria-pressed={replyOpen}
-              onClick={() => setReplyOpen(docKey, !replyOpen)}
-            >
-              整体回复
-            </button>
+            {!touch && (
+              <button
+                type="button"
+                className="secondary"
+                aria-pressed={replyOpen}
+                onClick={() => setReplyOpen(docKey, !replyOpen)}
+              >
+                整体回复
+              </button>
+            )}
+            {touch && sendableNotes.length > 0 && replyText.length > 0 && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={sending}
+                onClick={() => void sendReplyOnly()}
+              >
+                只发回复
+              </button>
+            )}
             <button
               type="button"
               className="primary"
               disabled={!canSend}
-              onClick={() => void send(sendableNotes)}
+              onClick={() => void (touch && !sendableNotes.length ? sendReplyOnly() : send(sendableNotes))}
             >
-              {sending ? "正在发送" : sendableNotes.length ? `发送 ${sendableNotes.length} 条` : "发送"}
+              {sending
+                ? "正在发送"
+                : sendableNotes.length
+                  ? touch
+                    ? `合并发送 ${sendableNotes.length} 条`
+                    : `发送 ${sendableNotes.length} 条`
+                  : replyText.length
+                    ? "发送回复"
+                    : "发送"}
             </button>
           </div>
         </div>

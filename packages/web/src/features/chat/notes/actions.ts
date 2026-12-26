@@ -20,9 +20,10 @@ export function exitNotesMode(botId: string): void {
 
 export function openNotesPanel(botId: string, noteId?: string | null, fromList = false): void {
   const st = useMessageNotes.getState();
-  const patch: ChatNotesPatch = { panelOpen: true };
+  // 从底部入口/顶栏打开时清掉上次定位的当前条：列表从第一条开始显示，不因滚动把首条切掉；
+  // 从原文高亮/批注条打开时带 noteId，仍定位到该条。
+  const patch: ChatNotesPatch = { panelOpen: true, activeId: noteId ?? null };
   if (!fromList) patch.sheet = "half";
-  if (noteId) patch.activeId = noteId;
   st.patchBot(botId, patch);
 }
 

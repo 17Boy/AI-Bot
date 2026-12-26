@@ -71,6 +71,12 @@ export function ChatNotesPanel({
   const editRef = useRef<HTMLTextAreaElement>(null);
   const editLoadedRef = useRef<string | null>(null);
   const [typing, setTyping] = useState(false);
+  // 手机清单式列表：长意见按条展开（只影响展示，不写状态）
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // 只发回复（不带批注）用本地标记防重复点击
+  const [replySending, setReplySending] = useState(false);
+  // 发送失败后把失败条目滚进可视区，保证手机列表里能直接看到「发送失败」提示
+  const [failTick, setFailTick] = useState(0);
   const blurTimer = useRef<number | undefined>(undefined);
   const dragRef = useRef<{ y: number; h: number; moved: boolean } | null>(null);
 
@@ -106,6 +112,11 @@ export function ChatNotesPanel({
     const card = listRef.current?.querySelector<HTMLElement>(`[data-card="${activeId}"]`);
     card?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
+
+  useEffect(() => {
+    if (!failTick) return;
+    listRef.current?.querySelector<HTMLElement>('[data-status="failed"]')?.scrollIntoView({ block: "nearest" });
+  }, [failTick]);
 
   // 编辑态：文字按内容自增；桌面聚焦输入框（手机不主动弹键盘）
   useEffect(() => {
@@ -181,9 +192,32 @@ export function ChatNotesPanel({
       onSent();
     } catch (error) {
       useMessageNotes.getState().restoreAttempt(botId, { ids, text });
+      setFailTick((n) => n + 1);
       showToast(errorText(error));
     }
   }, [bot.messages, botId, onSent, sendMessageNotes, showToast, supportNotes, touch]);
+
+  // 只发整体回复：不带批注的普通消息，发完草稿保留
+  const sendReply = useCallback(async () => {
+    const cur = useMessageNotes.getState().bots[botId] ?? EMPTY_BOT_STATE;
+    const text = cur.reply.trim();
+    if (!text || cur.sending || replySending) return;
+    const files = [...cur.files];
+    const dirs = [...cur.dirs];
+    useMessageNotes.getState().patchBot(botId, { sending: true });
+    setReplySending(true);
+    try {
+      await sendMessageNotes(botId, { text, notes: [], files: files.map((f) => f.file), dirs, requestId: uid() });
+      useMessageNotes.getState().commitSent(botId, { ids: [], text, touch });
+      showToast("已发送");
+      onSent();
+    } catch (error) {
+      useMessageNotes.getState().restoreAttempt(botId, { ids: [], text });
+      showToast(errorText(error));
+    } finally {
+      setReplySending(false);
+    }
+  }, [botId, onSent, replySending, sendMessageNotes, showToast, touch]);
 
   const close = () => useMessageNotes.getState().setPanelOpen(botId, false);
 
@@ -216,10 +250,11 @@ export function ChatNotesPanel({
     const ah = host?.clientHeight ?? window.innerHeight;
     if (!d.moved) {
       useMessageNotes.getState().setSheet(botId, st.sheet === "full" ? "half" : "full");
-    } else if (d.h < ah * 0.3) {
+    } else if (d.h < ah * 0.4) {
+      // 半档为 80%：松手低于半档的一半视为下拉收起，高于半档与全档（92%）中点才切全屏
       close();
     } else {
-      useMessageNotes.getState().setSheet(botId, d.h > ah * 0.76 ? "full" : "half");
+      useMessageNotes.getState().setSheet(botId, d.h > ah * 0.86 ? "full" : "half");
     }
   };
 
@@ -259,18 +294,151 @@ export function ChatNotesPanel({
       )}
       <div className="npHead">
         <strong>批注</strong>
-        <span className="npCount">{count ? `${count} 条待发` : ordered.length ? "已发送" : ""}</span>
+        <span className="npCount">{touch ? (ordered.length ? `${ordered.length} 条` : "") : count ? `${count} 条待发` : ordered.length ? "已发送" : ""}</span>
         <span className="grow" />
         <button type="button" className="ib" title="收起批注" aria-label="收起批注" onClick={close}>
           <Icon name="x" />
         </button>
       </div>
-      <div className="npList" ref={listRef}>
+      <div className="npList" ref={listRef} data-list={touch ? "a" : undefined}>
         {!ordered.length && <div className="npEmpty">还没有批注</div>}
         {ordered.map((n) => {
           const isEditing = editing?.id === n.id;
           const active = activeId === n.id;
           const editable = n.status === "draft" || n.status === "failed";
+          const isFailed = n.status === "failed";
+          const open = !!expanded[n.id];
+          const longComment = Array.from(n.comment).length > 60;
+          const acts =
+            editable && !isEditing ? (
+              <>
+                <button
+                  type="button"
+                  className="ib"
+                  title="编辑"
+                  aria-label="编辑"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    useMessageNotes.getState().startEditing(botId, n.id);
+                  }}
+                >
+                  <Icon name="pencil" />
+                </button>
+                <button
+                  type="button"
+                  className="ib"
+                  title="删除"
+                  aria-label="删除"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    confirmDelete(
+                      "删除批注",
+                      "删除后不可恢复",
+                      () => {
+                        useMessageNotes.getState().removeNote(botId, n.id);
+                      },
+                      "删除",
+                      true,
+                    );
+                  }}
+                >
+                  <Icon name="trash-2" />
+                </button>
+              </>
+            ) : null;
+          const editBlock = isEditing ? (
+            <div className="npEdit" onClick={(e) => e.stopPropagation()}>
+              <div className="npEx">{n.excerpt || "整篇"}</div>
+              <textarea
+                ref={editRef}
+                aria-label="意见"
+                rows={2}
+                maxLength={COMMENT_MAX_CHARS}
+                value={editing?.comment ?? ""}
+                onChange={(e) => {
+                  useMessageNotes.getState().setEditingComment(botId, e.target.value);
+                  autosize(e.target, 160);
+                }}
+                onKeyDown={(e: ReactKeyboardEvent<HTMLTextAreaElement>) =>
+                  submitOnEnter(e, () => useMessageNotes.getState().saveEditing(botId, editRef.current?.value))
+                }
+              />
+              <div className="npActs">
+                <button
+                  type="button"
+                  className="secondary"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => useMessageNotes.getState().cancelEditing(botId)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => useMessageNotes.getState().saveEditing(botId, editRef.current?.value)}
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+          ) : null;
+
+          // 手机：清单式条目（序号 + 两行原文 + 三行意见，右侧编辑删除，长意见按需展开）
+          if (touch) {
+            return (
+              <div
+                key={n.id}
+                className={`npItem${active ? " active" : ""}`}
+                data-card={n.id}
+                data-status={n.status}
+                onClick={() => onCardClick(n)}
+              >
+                <button
+                  type="button"
+                  className="npTop"
+                  aria-label={`定位原文：${n.excerpt || "整篇"}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCardClick(n);
+                  }}
+                >
+                  <span className="npNum">{n.number}</span>
+                  <span className="npQ">{n.excerpt || "整篇"}</span>
+                </button>
+                {acts && (
+                  <div className="npItemActs" onClick={(e) => e.stopPropagation()}>
+                    {acts}
+                  </div>
+                )}
+                {isEditing ? (
+                  editBlock
+                ) : (
+                  <>
+                    <div className={`npC${n.comment ? "" : " none"}${open ? " full" : ""}`}>
+                      {n.comment || "只选了原文，未写意见"}
+                    </div>
+                    {longComment && !open && (
+                      <button
+                        type="button"
+                        className="npMore"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExpanded((prev) => ({ ...prev, [n.id]: true }));
+                        }}
+                      >
+                        展开
+                      </button>
+                    )}
+                    {isFailed && (
+                      <div className="npBad">发送失败，可重发</div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          }
+
           return (
             <div
               key={n.id}
@@ -286,79 +454,10 @@ export function ChatNotesPanel({
                   {STATUS_TEXT[n.status] ?? n.status}
                 </span>
                 <span className="grow" />
-                {editable && active && !isEditing && (
-                  <>
-                    <button
-                      type="button"
-                      className="ib"
-                      title="编辑"
-                      aria-label="编辑"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        useMessageNotes.getState().startEditing(botId, n.id);
-                      }}
-                    >
-                      <Icon name="pencil" />
-                    </button>
-                    <button
-                      type="button"
-                      className="ib"
-                      title="删除"
-                      aria-label="删除"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        confirmDelete(
-                          "删除批注",
-                          "删除后不可恢复",
-                          () => {
-                            useMessageNotes.getState().removeNote(botId, n.id);
-                          },
-                          "删除",
-                          true,
-                        );
-                      }}
-                    >
-                      <Icon name="trash-2" />
-                    </button>
-                  </>
-                )}
+                {acts}
               </div>
               {isEditing ? (
-                <div className="npEdit" onClick={(e) => e.stopPropagation()}>
-                  <div className="npEx">{n.excerpt || "整篇"}</div>
-                  <textarea
-                    ref={editRef}
-                    aria-label="意见"
-                    rows={2}
-                    maxLength={COMMENT_MAX_CHARS}
-                    value={editing?.comment ?? ""}
-                    onChange={(e) => {
-                      useMessageNotes.getState().setEditingComment(botId, e.target.value);
-                      autosize(e.target, 160);
-                    }}
-                    onKeyDown={(e: ReactKeyboardEvent<HTMLTextAreaElement>) =>
-                      submitOnEnter(e, () => useMessageNotes.getState().saveEditing(botId, editRef.current?.value))
-                    }
-                  />
-                  <div className="npActs">
-                    <button
-                      type="button"
-                      className="secondary"
-                      onPointerDown={(e) => e.preventDefault()}
-                      onClick={() => useMessageNotes.getState().cancelEditing(botId)}
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      className="primary"
-                      onPointerDown={(e) => e.preventDefault()}
-                      onClick={() => useMessageNotes.getState().saveEditing(botId, editRef.current?.value)}
-                    >
-                      保存
-                    </button>
-                  </div>
-                </div>
+                editBlock
               ) : (
                 <>
                   <div className="npEx">{n.excerpt || "整篇"}</div>
@@ -371,8 +470,8 @@ export function ChatNotesPanel({
           );
         })}
       </div>
-      <div className="npFoot">
-        {st.replyOpen && (
+      <div className={`npFoot${touch ? " aFoot" : ""}`}>
+        {(touch || st.replyOpen) && (
           <textarea
             ref={replyRef}
             className="npReply"
@@ -404,32 +503,70 @@ export function ChatNotesPanel({
             ))}
           </div>
         )}
-        <div className="npRow">
-          <button
-            type="button"
-            className="secondary"
-            aria-pressed={st.replyOpen}
-            onClick={() => useMessageNotes.getState().setReplyOpen(botId, !st.replyOpen)}
-          >
-            整体回复
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => fileRef.current?.click()}
-          >
-            <Icon name="plus" />
-            <span>附件</span>
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={!count || st.sending}
-            onClick={sendAll}
-          >
-            {st.sending ? "正在发送" : `发送 ${count} 条`}
-          </button>
-        </div>
+        {touch ? (
+          <div className="npRow aRow">
+            <button
+              type="button"
+              className="ib npAttach"
+              title="添加附件"
+              aria-label="添加附件"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Icon name="plus" />
+            </button>
+            {count > 0 && !!st.reply.trim() && (
+              <button
+                type="button"
+                className="secondary npOnly"
+                disabled={st.sending || replySending}
+                onClick={() => void sendReply()}
+              >
+                只发回复
+              </button>
+            )}
+            <button
+              type="button"
+              className="primary"
+              disabled={st.sending || replySending || (!count && !st.reply.trim())}
+              onClick={() => void (count ? sendAll() : sendReply())}
+            >
+              {st.sending || replySending
+                ? "正在发送"
+                : count
+                  ? `合并发送 ${count} 条`
+                  : st.reply.trim()
+                    ? "发送回复"
+                    : "发送"}
+            </button>
+          </div>
+        ) : (
+          <div className="npRow">
+            <button
+              type="button"
+              className="secondary"
+              aria-pressed={st.replyOpen}
+              onClick={() => useMessageNotes.getState().setReplyOpen(botId, !st.replyOpen)}
+            >
+              整体回复
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Icon name="plus" />
+              <span>附件</span>
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={!count || st.sending}
+              onClick={sendAll}
+            >
+              {st.sending ? "正在发送" : `发送 ${count} 条`}
+            </button>
+          </div>
+        )}
       </div>
       <input
         ref={fileRef}
