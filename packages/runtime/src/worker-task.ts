@@ -16,7 +16,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { obj, str } from "@earendil-works/pi-schema";
-import { InternalInputEntry, NO_OUTPUT_MARKERS, extractText, firstModelMessage } from "./entries.ts";
+import { InternalInputEntry, extractText, firstModelMessage, isPlaceholderOnlyText } from "./entries.ts";
 import { withInternalEventMarker } from "./internal-input.ts";
 import { ENTRY_KIND } from "./kinds.ts";
 import type { Logger } from "./log.ts";
@@ -647,7 +647,7 @@ export async function readLastAssistantText(
       const stopReason = msg.stopReason ?? "stop";
       if (stopReason !== "stop" && stopReason !== "length") continue;
       const raw = extractText(msg.content).trim();
-      const text = NO_OUTPUT_MARKERS.includes(raw) ? "" : raw;
+      const text = isPlaceholderOnlyText(raw) ? "" : raw;
       if (!text && stopReason !== "length") return undefined;
       const maxChars = options?.maxChars;
       const clipped =

@@ -117,28 +117,43 @@ export function extractText(content: unknown): string {
 /** 仅在整条模型回复是占位语时静默；流式阶段暂存可能匹配的前缀。 */
 export const NO_OUTPUT_MARKERS = ["（本轮无输出）", "(本轮无输出)"];
 
-/** 整条回复只有一对括号包裹的旁白时，括号内允许的最大字数（超过视为有正文内容）。 */
-export const PLACEHOLDER_ASIDE_MAX_CHARS = 20;
+/** 整条回复只有一对括号包裹的单行旁白（无嵌套括号；全/半角括号可混用） */
+const ASIDE_ONLY = /^[（(]([^（）()\n]*)[）)]$/;
 
-/** 整条回复只有一对括号包裹的短旁白（单行、无嵌套括号） */
-const ASIDE_ONLY = /^[（(][^（）()\n]*[）)]$/;
+/** 括号内含公式、代码或结构化数据的符号时按正常正文显示（含减号/波浪号） */
+const ASIDE_CODE_OR_MATH = /[=+\-*/^%<>|\\_{}\[\]`~]/;
+
+/** 整条括号旁白像公式/代码/数据而不是旁白时返回 true，避免误静默正常内容 */
+function looksLikeFormulaOrCode(inner: string): boolean {
+  if (ASIDE_CODE_OR_MATH.test(inner)) return true;
+  // 单字母变量或纯数字/小数/数字元组，如 (x)、(3.14)、(1, 2)
+  if (/^[A-Za-z]$/.test(inner)) return true;
+  if (/^\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*$/.test(inner)) return true;
+  // 逗号分隔的单字母变量，如 (a, b)
+  if (/^[A-Za-z](?:\s*,\s*[A-Za-z])+$/.test(inner)) return true;
+  // 纯 ASCII 代码语句风格（含分号但结尾没有句末标点），如 (return x;)
+  if (!/[\u3400-\u9fff]/.test(inner) && /;/.test(inner) && !/[.!?]\s*$/.test(inner)) return true;
+  return false;
+}
 
 /**
- * 模型直接回复是否只是占位/旁白（「（本轮无输出）」、「（等待结论。）」这类）：
- * 这类整条回复没有正文，不投影为 Bot 消息。
+ * 模型直接回复是否只是占位/旁白（「（本轮无输出）」或整条只有一对括号包裹的旁白，如
+ * 「(旧问题已被后续对话覆盖，无需处理；等你确认第五次修订的指南。)」）：
+ * 这类整条回复没有正文，不投影为 Bot 消息。不按字数截断；公式、代码与多行内容照常显示。
  */
 export function isPlaceholderOnlyText(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
   if (NO_OUTPUT_MARKERS.includes(trimmed)) return true;
-  if (!ASIDE_ONLY.test(trimmed)) return false;
-  const inner = trimmed.slice(1, -1).trim();
-  return inner.length > 0 && inner.length <= PLACEHOLDER_ASIDE_MAX_CHARS;
+  const match = ASIDE_ONLY.exec(trimmed);
+  if (!match) return false;
+  const inner = match[1].trim();
+  return inner.length > 0 && !looksLikeFormulaOrCode(inner);
 }
 
 /**
- * 流式阶段是否还不能确定这是可见正文：可能长成占位语或括号旁白的部分先暂存，
- * 确定不是占位（出现正文、或括号已闭合且超出旁白字数）再放出。
+ * 流式阶段是否还不能确定这是可见正文：可能长成占位语或整条括号旁白的部分先暂存，
+ * 等括号闭合、出现括号外正文或最终 entry 判定后再放出（公式/代码在闭合后放行）。
  */
 export function mayBePlaceholderText(text: string): boolean {
   const trimmed = text.trim();
@@ -334,7 +349,7 @@ export function projectEntry(
       // Bot 的文字输出在用户轮次面向用户：不仅最终回复，工具调用前的进度说明也投影为 Bot 消息；失败/中止的输出不投影。
       if (stopReason === "error" || stopReason === "aborted") return null;
       const text = extractText(msg.content);
-      // 占位语与整条只有括号短旁白的回复（「（等待结论。）」）不投影，避免内容为空的气泡留在聊天里。
+      // 占位语与整条只有括号旁白的回复不投影，避免内容为空的气泡留在聊天里。
       if (isPlaceholderOnlyText(text)) return null;
       return {
         id,
