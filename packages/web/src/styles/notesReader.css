@@ -867,6 +867,10 @@ main:has(> .notesLayer > .notesPanel:not(.notesSheet)) .notesDock {
   width: 17px;
   height: 17px;
 }
+/* 删除是破坏性操作：按选稿原型只给删除图标红色，编辑保持弱化字色 */
+.notesSheet .npItemActs .ib[aria-label="删除"] {
+  color: var(--red);
+}
 .notesSheet .npC {
   display: -webkit-box;
   -webkit-line-clamp: 3;
