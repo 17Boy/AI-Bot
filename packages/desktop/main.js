@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, session, shell } from "electron";
+import { app, BrowserWindow, ClipboardItem, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, session, shell } from "electron";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1340,14 +1340,22 @@ ipcMain.handle("download:choose-dir", async (event) => {
   return result.canceled ? "" : (result.filePaths[0] ?? "");
 });
 
-ipcMain.handle("clipboard:write-image", (_event, payload) => {
+ipcMain.handle("clipboard:write-image", async (_event, payload) => {
   try {
-    const image = nativeImage.createFromBuffer(Buffer.from(payload ?? []));
-    if (image.isEmpty()) {
+    const bytes = Buffer.from(payload ?? []);
+    if (!bytes.length) {
       logDesktop("clipboard.write_image_failed", { reason: "empty" });
       return false;
     }
-    clipboard.writeImage(image);
+    const image = nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) {
+      logDesktop("clipboard.write_image_failed", { reason: "decode" });
+      return false;
+    }
+    // Electron 45 的 Clipboard 只有 W3C 风格的异步 write(ClipboardItem[])，不再提供 writeImage
+    await clipboard.write([
+      new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) }),
+    ]);
     logDesktop("clipboard.write_image", { size: image.getSize() });
     return true;
   } catch (error) {
