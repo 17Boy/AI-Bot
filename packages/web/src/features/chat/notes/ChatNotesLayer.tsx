@@ -346,13 +346,23 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     const sr = log.getBoundingClientRect();
     const boxR = box.getBoundingClientRect();
     const er = body.getBoundingClientRect();
-    const limit = Math.min(boxR.top, sr.bottom) - 12;
-    const room = boxR.top - sr.top - GAP;
-    if (er.bottom > limit) {
-      log.scrollTop += er.bottom - limit;
-    } else if (room > 20) {
-      const wantBottom = sr.top + Math.max(8, room - 28);
-      if (er.top > wantBottom) log.scrollTop += er.top - wantBottom;
+    // 可见带：模式条下沿（无模式条时为消息区上沿）到编辑器上沿之间
+    const modeBar = document.querySelector<HTMLElement>(".notesModeBar");
+    const topBound = Math.max(sr.top, modeBar?.getBoundingClientRect().bottom ?? sr.top);
+    const bottomBound = Math.min(boxR.top, sr.bottom) - 12;
+    const avail = bottomBound - topBound;
+    if (avail > 20) {
+      if (er.height <= avail) {
+        // 原文块能完整放进可见带：整块露出，靠上留少量上下文
+        const desiredTop = topBound + Math.min(12, Math.max(0, avail - er.height));
+        if (Math.abs(er.top - desiredTop) > 1) log.scrollTop += er.top - desiredTop;
+      } else if (er.bottom > bottomBound) {
+        log.scrollTop += er.bottom - bottomBound;
+      } else if (er.top < topBound) {
+        log.scrollTop += er.top - topBound;
+      }
+    } else if (er.bottom > bottomBound) {
+      log.scrollTop += er.bottom - bottomBound;
     }
   }, []);
 
@@ -485,7 +495,6 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
         >
           <button
             type="button"
-            className="secondary"
             onPointerDown={(e) => e.preventDefault()}
             onClick={copyPicked}
           >
@@ -494,7 +503,6 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
           </button>
           <button
             type="button"
-            className="primary"
             onPointerDown={(e) => e.preventDefault()}
             onClick={startQuick}
           >

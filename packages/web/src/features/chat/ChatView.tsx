@@ -53,7 +53,7 @@ export function ChatView() {
           <span className="notesModeText grow">
             {selBlocked
               ? "这里放不下入口，滚动后再选"
-              : "批注模式 · 选字后点「批注」，可连续选"}
+              : "批注模式"}
           </span>
           <button type="button" className="secondary" onClick={() => exitNotesMode(bot.id)}>
             退出

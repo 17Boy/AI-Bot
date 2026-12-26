@@ -38,6 +38,8 @@ export function QuickNoteEditor({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const id = useId();
   const [expanded, setExpanded] = useState(false);
+  // 触屏：可视视口被键盘压缩时贴键盘上沿（不再在下方留安全区空隙）
+  const [kbOpen, setKbOpen] = useState(false);
   // 整篇意见没有原文，评论必填；带原文的允许只选不评
   const required = !excerpt;
   const canSubmit = !required || !!value.trim();
@@ -64,6 +66,22 @@ export function QuickNoteEditor({
     taRef.current?.blur();
     onCancel();
   }, [onCancel]);
+
+  // 触屏：可视视口被键盘压缩时贴键盘上沿（不依赖 dialog 宿主，消息批注走 main 图层也能识别）
+  useLayoutEffect(() => {
+    if (!touch) return;
+    const vv = window.visualViewport;
+    const syncKb = () => setKbOpen((vv?.height ?? window.innerHeight) < window.innerHeight - 80);
+    syncKb();
+    vv?.addEventListener("resize", syncKb);
+    vv?.addEventListener("scroll", syncKb);
+    window.addEventListener("resize", syncKb);
+    return () => {
+      vv?.removeEventListener("resize", syncKb);
+      vv?.removeEventListener("scroll", syncKb);
+      window.removeEventListener("resize", syncKb);
+    };
+  }, [touch]);
 
   useLayoutEffect(() => {
     if (!touch || !dialog) return;
@@ -119,7 +137,7 @@ export function QuickNoteEditor({
   return (
     <div
       ref={boxRef}
-      className={`noteQuick${touch ? " touch" : ""}${className ? ` ${className}` : ""}`}
+      className={`noteQuick${touch ? " touch" : ""}${touch && kbOpen ? " kb-open" : ""}${className ? ` ${className}` : ""}`}
       role="dialog"
       aria-label="批注"
     >
