@@ -1765,6 +1765,37 @@ textarea {
   font-size: 14px;
   line-height: 1.6;
 }
+#dialog:has(.memoryView) {
+  width: min(960px, calc(100vw - 48px));
+  height: min(86dvh, 820px);
+  max-width: calc(100vw - 48px);
+  max-height: 92dvh;
+  border-radius: 16px;
+}
+#dialog:has(.memoryView) #form {
+  height: 100%;
+  max-height: 100%;
+}
+#dialog:has(.memoryView) #modalBody {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 24px 22px;
+  gap: 10px;
+}
+#dialog:has(.memoryView) .memoryView {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 20px 24px;
+  border-radius: 12px;
+}
+#dialog:has(.memoryView) .memoryMd {
+  max-width: 48em;
+  margin-inline: auto;
+  font-size: 15px;
+  line-height: 1.75;
+}
 .check {
   display: flex;
   align-items: center;
@@ -2738,6 +2769,27 @@ footer {
     max-height: calc(94dvh - 120px);
     overflow: auto;
     overscroll-behavior: contain;
+  }
+  dialog:not(#viewer):not(#settingsModal):has(.memoryView)[open] {
+    width: calc(100vw - 12px);
+    max-width: none;
+    height: calc(100dvh - 12px);
+    max-height: calc(100dvh - 12px);
+  }
+  #dialog:has(.memoryView) #form {
+    height: 100%;
+    max-height: 100%;
+  }
+  #dialog:has(.memoryView) #modalBody {
+    max-height: none;
+    overflow: hidden;
+    padding: 12px 14px 14px;
+  }
+  #dialog:has(.memoryView) .memoryView {
+    padding: 16px 18px;
+  }
+  #dialog:has(.memoryView) .memoryMd {
+    max-width: none;
   }
   #dialog > form > header {
     position: sticky;
