@@ -15,7 +15,7 @@ function iconOfTodo(todo: UserTodo) {
   return todo.attachment?.kind === "image" ? "eye" : "file";
 }
 
-/** 当前会话的待办列表：只在打开时展示本会话条目，操作只有跳转/预览与移出待办 */
+/** 当前会话的待办列表：行点击跳原消息（图片同时预览），附件可经菜单预览或移出 */
 export function TodosDialog() {
   const bot = useAppStore(currentBot);
   const server = useAppStore(currentServer);
@@ -105,21 +105,14 @@ export function TodosDialog() {
     openMenu(todo, { left: x, right: x, top: y, bottom: y });
   };
 
-  const openTodo = async (todo: UserTodo, alsoPreview: boolean) => {
+  /** 行点击：文件与消息都跳到原消息；图片沿用「跳原消息并打开预览」 */
+  const openTodo = async (todo: UserTodo) => {
     if (suppressClick.current) return;
-    if (todo.kind === "attachment") {
-      if (alsoPreview) {
-        const ok = await jumpToTodoMessage(todo);
-        if (!ok) return;
-        closeModal();
-        void previewTodoAttachment(todo);
-        return;
-      }
-      void previewTodoAttachment(todo);
-      return;
-    }
     const ok = await jumpToTodoMessage(todo);
-    if (ok) closeModal();
+    if (!ok) return;
+    closeModal();
+    if (todo.kind === "attachment" && todo.attachment?.kind === "image")
+      void previewTodoAttachment(todo);
   };
 
   return (
@@ -133,12 +126,16 @@ export function TodosDialog() {
             className="row todoRow"
             role="button"
             tabIndex={0}
-            title={todo.kind === "attachment" ? "查看原消息并预览文件" : "跳转到原消息"}
-            onClick={() => void openTodo(todo, true)}
+            title={
+              todo.kind === "attachment" && todo.attachment?.kind === "image"
+                ? "查看原消息并预览图片"
+                : "跳转到原消息"
+            }
+            onClick={() => void openTodo(todo)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                void openTodo(todo, true);
+                void openTodo(todo);
               }
             }}
             onPointerDown={(e) => onPointerDown(todo, e)}
