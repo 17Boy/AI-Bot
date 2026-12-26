@@ -26,6 +26,8 @@ export type SchedulerPayload = {
   visible?: boolean;
   from?: "user" | "wake";
   peerOrigin?: BotInputDraft["peer"];
+  /** 后端收到请求的时刻（epoch ms）；只用于响应耗时统计的「接收→运行」段 */
+  receivedAt?: number;
 };
 
 /** 批处理字符口径：正文 + 文档批注 + 消息批注（批注消息正文可以为空，不能只按正文算体积） */
@@ -49,6 +51,7 @@ export function decodeSchedulerPayload(source: string): { source: string } & Sch
     const payload = JSON.parse(Buffer.from(source.slice(index + marker.length), "base64url").toString("utf8")) as {
       text?: unknown; attachments?: unknown; quote?: unknown; docQuote?: unknown; messageNotes?: unknown; wake?: unknown; visible?: unknown; from?: unknown;
       peerOrigin?: { botId?: unknown; name?: unknown };
+      receivedAt?: unknown;
     };
     if (typeof payload.text !== "string") return null;
     const peer = payload.peerOrigin;
@@ -65,6 +68,7 @@ export function decodeSchedulerPayload(source: string): { source: string } & Sch
       ...(payload.visible === false && typeof peer?.botId === "string" && peer.botId && typeof peer.name === "string"
         ? { peerOrigin: { botId: peer.botId, name: peer.name } }
         : {}),
+      ...(typeof payload.receivedAt === "number" && Number.isFinite(payload.receivedAt) ? { receivedAt: payload.receivedAt } : {}),
     };
   } catch {
     return null;
@@ -160,6 +164,7 @@ export function createMessages(core: Core) {
             ...(payload.peerOrigin ? { peer: payload.peerOrigin } : {}),
             requestId,
             ...(payload.visible !== false ? { admitted: true } : {}),
+            ...(payload.receivedAt !== undefined ? { receivedAt: payload.receivedAt } : {}),
           },
         });
       }
@@ -273,6 +278,8 @@ export function createMessages(core: Core) {
     },
 
     async sendMessage(botId: string, req: SendMessageRequest): Promise<SendMessageResponse> {
+      // 处理请求的当前动作都算在「接收」之后：入口处取时刻，只用于耗时统计
+      const receivedAt = Date.now();
       const bot = core.readBot(botId);
       const text = typeof req.text === "string" ? req.text : "";
       const inputs = req.attachments ?? [];
@@ -314,6 +321,7 @@ export function createMessages(core: Core) {
           ...(messageNotes ? { messageNotes } : {}),
           visible: true,
           from: "user",
+          receivedAt,
         },
       });
       return { accepted: true, messageId: messageIdFor(requestId) };

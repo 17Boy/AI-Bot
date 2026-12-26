@@ -181,6 +181,8 @@ export interface BotInputDraft {
   requestId?: string;
   /** Admission already appended the visible entry; submit only the model input. */
   admitted?: boolean;
+  /** 后端收到该消息的时刻（epoch ms），用于响应耗时统计；不参与模型内容 */
+  receivedAt?: number;
 }
 
 export interface OpenBotRuntimeOptions {

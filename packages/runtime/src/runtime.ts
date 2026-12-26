@@ -26,6 +26,7 @@ import type {
   ConversationWatch,
   EntryRecord,
   Extension,
+  LiveState,
   RegistrySnapshot,
   Task,
   TaskGraph,
@@ -82,6 +83,7 @@ import {
 import { searchProjectedHistory } from "./history-search.ts";
 import { TASK_KIND } from "./kinds.ts";
 import { UsageStore, wrapModelsWithUsage } from "./usage.ts";
+import { TimingStore } from "./timing.ts";
 import { ProviderManager } from "./providers.ts";
 import { deleteWorkerRows } from "./delete-worker.ts";
 import {
@@ -155,6 +157,9 @@ export class Runtime implements BotRuntime {
   private readonly logger: Logger;
   private readonly providers: ProviderManager;
   private readonly usageStore: UsageStore;
+  private readonly timingStore: TimingStore;
+  /** 运行时观测到的 Bot 主会话 run 身份（inputs 或 answer 后的 afterRun 阶段）；工具轮交接不换轮 */
+  private rootRunKey: string | null = null;
   private readonly pendingStore: PendingDeleteStore;
   private readonly directory: WorkerDirectory;
   private readonly projector: StreamProjector;
@@ -219,6 +224,7 @@ export class Runtime implements BotRuntime {
         return meta ? "worker" : undefined;
       },
     );
+    this.timingStore = new TimingStore(path.join(options.botDir, "timing.jsonl"));
     this.pendingStore = new PendingDeleteStore(
       options.botDir,
       path.join(options.botDir, DB_FILE),
@@ -246,7 +252,10 @@ export class Runtime implements BotRuntime {
         this.busy = runBusy;
         this.refreshStatus();
       },
-      onLiveSnapshot: (live) => this.compaction.observeLive(live),
+      onLiveSnapshot: (live) => {
+        this.compaction.observeLive(live);
+        this.observeRunTiming(live);
+      },
       onViewHandled: (initial, busy) => {
         if (!initial && !busy && this.pendingStore.size > 0) this.pendingStore.schedule();
       },
@@ -262,6 +271,22 @@ export class Runtime implements BotRuntime {
         this.submissionOrigins.set(submissionId, peerOrigin ? { ...peerOrigin } : "user");
       },
       enqueueWorkerReport: options.enqueueWorkerReport,
+      onWorkerSubmitted: (workerId, at) => {
+        this.timingStore.beginTurn({ conversationId: workerId, source: "worker", startedAt: at });
+      },
+      onWorkerSettled: (workerId, at, outcome) => {
+        this.timingStore.endTurn(workerId, {
+          endedAt: at,
+          ...(outcome.status === "done"
+            ? {}
+            : {
+                failed: {
+                  status: outcome.reason === "aborted" ? ("aborted" as const) : ("failed" as const),
+                  ...(outcome.reason ? { reason: outcome.reason } : {}),
+                },
+              }),
+        });
+      },
       logger: this.logger,
     });
     const questionTimeoutHost: QuestionTimeoutHost = {
@@ -293,6 +318,7 @@ export class Runtime implements BotRuntime {
     this.compaction.load();
     await this.providers.init(this.options.providers);
     this.usageStore.load();
+    this.timingStore.load();
     this.installRuntimeTasks();
     await this.openHarness();
   }
@@ -477,7 +503,10 @@ export class Runtime implements BotRuntime {
           wrapModelsWithUsage(this.providers.models, this.usageStore, this.botId, {
             getConversationBySession: (sessionId) => this.sessionConversations.get(sessionId),
             resolveConversation: (sessionId) => this.resolveSessionConversation(sessionId),
-            onTextDelta: (conversationId, delta) => this.projector.handleModelTextDelta(conversationId, delta),
+            onTextDelta: (conversationId, delta) => {
+              this.timingStore.noteFirstDelta(conversationId, Date.now());
+              this.projector.handleModelTextDelta(conversationId, delta);
+            },
           }),
         registry: this.options.registry,
         // steeringMode: "all" 让同一工具轮边界前到达的多条 steer 一次性加入当前 run；Bot 主会话不使用 steer。
@@ -680,6 +709,7 @@ export class Runtime implements BotRuntime {
   async close(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    this.timingStore.flush(Date.now());
     this.compaction.dispose();
     this.providers.dispose();
     await this.pendingStore.stop();
@@ -963,6 +993,8 @@ export class Runtime implements BotRuntime {
   async submitInputBatch(inputs: BotInputDraft[]): Promise<Array<{ submissionId: string; messageId?: string }>> {
     if (inputs.length === 0) return [];
     const root = this.requireRoot();
+    const admittedAt = Date.now();
+    const receivedAt = earliestReceivedAt(inputs);
     const prepared = inputs.map((input) => this.prepareInput(input));
     type BatchResult = { fallback: true } | { fallback?: false; ids: Array<{ submissionId: string; messageId?: string }>; created: Set<string> };
     // 事务内一次性检查所有 requestId，再把缺失输入逐条落成独立 entry、同一运行承接。
@@ -1027,9 +1059,23 @@ export class Runtime implements BotRuntime {
       };
     }, ROOT);
     if (result.fallback) {
+      // 忙碌时提交会排队：运行边界出现新 run 时再配对，只记接纳时刻
       const ids: Array<{ submissionId: string; messageId?: string }> = [];
-      for (const input of inputs) ids.push(await this.submitInput(input));
+      for (const input of inputs) {
+        this.timingStore.queueInput({ ...(input.receivedAt !== undefined ? { receivedAt: input.receivedAt } : {}), admittedAt });
+        ids.push(await this.submitInput(input));
+      }
       return ids;
+    }
+    // 空闲提交在同一事务里起轮：以提交返回时刻作为运行开始，精确到毫秒级
+    if (result.created.size > 0 && this.rootConversationId) {
+      this.timingStore.beginTurn({
+        conversationId: this.rootConversationId,
+        source: "bot",
+        startedAt: Date.now(),
+        ...(receivedAt !== undefined ? { receivedAt } : {}),
+        admittedAt,
+      });
     }
     for (let index = 0; index < prepared.length; index += 1) {
       const submissionId = result.ids[index].submissionId;
@@ -1460,6 +1506,7 @@ export class Runtime implements BotRuntime {
     requestId?: string;
     peerOrigin?: PeerRef;
   }): Promise<{ conversationId: string; taskId: string }> {
+    const dispatchAt = Date.now();
     const resolved = this.providers.resolveModel(input.modelRef);
     const anchorInput: WorkerAnchorInput = {
       title: input.title || "Worker",
@@ -1481,6 +1528,7 @@ export class Runtime implements BotRuntime {
       if (node && node.conversations.length > 0) {
         const conversationId = String(node.conversations[0]);
         this.anchorWorkers.set(String(taskId), conversationId);
+        this.timingStore.recordDispatch(conversationId, dispatchAt);
         this.refreshStatus();
         await this.rememberSessionId(node.conversations[0]);
         return { conversationId, taskId };
@@ -1488,6 +1536,7 @@ export class Runtime implements BotRuntime {
       const meta = await this.directory.metaByTask(taskId);
       if (meta) {
         this.anchorWorkers.set(String(taskId), meta.conversationId);
+        this.timingStore.recordDispatch(meta.conversationId, dispatchAt);
         this.refreshStatus();
         return { conversationId: meta.conversationId, taskId };
       }
@@ -1925,15 +1974,68 @@ export class Runtime implements BotRuntime {
     return infos;
   }
 
-  queryUsage(range: UsageRange, source: UsageSourceFilter = "all", provider = "", now?: Date): Promise<UsageSummary> {
-    return this.usageStore.query(range, now ?? new Date(), source, provider);
+  async queryUsage(
+    range: UsageRange,
+    source: UsageSourceFilter = "all",
+    provider = "",
+    now?: Date,
+  ): Promise<UsageSummary> {
+    const at = now ?? new Date();
+    const [usage, requests] = await Promise.all([this.usageStore.query(range, at, source, provider), this.usageStore.snapshot()]);
+    const timing = await this.timingStore.query(range, at, source, provider, requests);
+    return { ...usage, timing };
   }
 
   // ------------------------------------------------------------------
   // 事件与内部访问器
   // ------------------------------------------------------------------
 
+  /**
+   * 运行边界观测：按 run 的输入身份区分多轮（工具轮交接同属一轮），供单轮计时与排队输入配对。
+   * 边界时刻受会话 watch 节流（min 100 / max 400 ms）影响；请求发出与增量接收的时间戳本身精确。
+   */
+  private observeRunTiming(live: LiveState | undefined): void {
+    const conversationId = this.rootConversationId;
+    if (!conversationId || this.closing) return;
+    if (live?.compactions?.some((item) => item.blocking)) this.timingStore.noteBlockingCompaction(conversationId);
+    // run 身份用它的输入：工具轮之间 taskId 会交接，但仍属同一轮；输入结清后只剩 afterRun
+    const runKey = live?.run
+      ? live.run.inputs.length > 0
+        ? `inputs:${live.run.inputs.map(String).join(",")}`
+        : `after:${String(live.run.taskId)}`
+      : null;
+    if (runKey && runKey !== this.rootRunKey) {
+      // 上一轮结束与下一轮开始可能落在同一个快照里：先收尾上一轮，再按排队输入配对
+      if (this.rootRunKey !== null) this.endTimingTurn(live);
+      if (!this.timingStore.activeOf(conversationId)) {
+        this.timingStore.beginObservedTurn({ conversationId, source: "bot", startedAt: Date.now() });
+      }
+      this.rootRunKey = runKey;
+      return;
+    }
+    if (!runKey && this.rootRunKey !== null) this.endTimingTurn(live);
+  }
+
+  /** 收尾当前轮：失败/中止按 runFailure，其余按是否出现过用户可见回复区分完成与无回复 */
+  private endTimingTurn(live: LiveState | undefined): void {
+    this.rootRunKey = null;
+    const conversationId = this.rootConversationId;
+    if (!conversationId) return;
+    const reason = live?.runFailure?.reason;
+    const failed =
+      reason === "aborted"
+        ? ({ status: "aborted", reason } as const)
+        : reason
+          ? ({ status: "failed", reason } as const)
+          : undefined;
+    this.timingStore.endTurn(conversationId, { endedAt: Date.now(), ...(failed ? { failed } : {}) });
+  }
+
   private emit(event: RuntimeEvent): void {
+    // 首个用户可见的 Bot 正文：流式占位气泡创建（message.append）或整条消息追加
+    if (event.type === "message.append" && event.message.role === "bot" && this.rootConversationId) {
+      this.timingStore.noteFirstVisible(this.rootConversationId, Date.now());
+    }
     try {
       this.options.onEvent(event);
     } catch (err) {
@@ -1954,6 +2056,16 @@ export class Runtime implements BotRuntime {
     if (!this.root) throw new Error("runtime 未打开或已关闭");
     return this.root;
   }
+}
+
+/** 同一批输入里最早的接收时刻（供接收→运行计时；没有接收时刻的输入不参与） */
+function earliestReceivedAt(inputs: BotInputDraft[]): number | undefined {
+  let earliest: number | undefined;
+  for (const input of inputs) {
+    if (input.receivedAt === undefined || !Number.isFinite(input.receivedAt)) continue;
+    if (earliest === undefined || input.receivedAt < earliest) earliest = input.receivedAt;
+  }
+  return earliest;
 }
 
 /** 在模型可见输入（纯文本或 content blocks）最前加一行时间；只影响 model content，不改 entry.data 与用户可见文本。 */

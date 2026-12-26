@@ -151,6 +151,10 @@ export interface WorkerAnchorHost {
   trackSubmissionOrigin(submissionId: string, peerOrigin?: { botId: string; name: string }): void;
   /** 可选：由 bot-core 注入，将 Worker 通知送入 Bot 的持久调度队列。 */
   enqueueWorkerReport?: WorkerReportEnqueue;
+  /** 可选：Worker 输入提交时刻（响应耗时的「调度」与单轮起点） */
+  onWorkerSubmitted?: (workerId: string, at: number) => void;
+  /** 可选：Worker 本轮提交的结算时刻与结局（单轮终点） */
+  onWorkerSettled?: (workerId: string, at: number, outcome: { status: string; reason?: string }) => void;
   logger: Logger;
 }
 
@@ -519,6 +523,11 @@ export function createWorkerAnchorTask(host: WorkerAnchorHost) {
           }),
           ctx,
         );
+        try {
+          host.onWorkerSubmitted?.(workerId, Date.now());
+        } catch {
+          /* 耗时统计失败不影响 Worker */
+        }
       },
 
       report: async (task, runtime, ctx) => {
@@ -539,6 +548,11 @@ export function createWorkerAnchorTask(host: WorkerAnchorHost) {
         const answerId = sig?.kind === "value" && sig.value.status === "done" ? sig.value.answer : undefined;
         const answer = answerId === undefined ? undefined : await host.lastAssistantText(workerId, { answerId }).catch(() => undefined);
         const effectiveStatus = status === "done" && answer?.truncated ? "truncated" : status;
+        try {
+          host.onWorkerSettled?.(workerId, Date.now(), { status, ...(reason ? { reason } : {}) });
+        } catch {
+          /* 耗时统计失败不影响 Worker 汇报 */
+        }
         const report = buildReportText({ title: task.input.title, workerId, status: effectiveStatus, reason, detail, answer });
         if (effectiveStatus !== "done") {
           host.logger.warn("worker anchor reported failure", {

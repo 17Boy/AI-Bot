@@ -12,6 +12,17 @@ export interface UsageNumbers {
   cacheWrite: number;
 }
 
+/** 供耗时统计关联的请求事实（不含 token，只有归属与发出时刻） */
+export interface UsageRequestFact {
+  provider: string;
+  model: string;
+  kind: "generation" | "compaction";
+  conversationId?: string;
+  /** 请求发出时刻（epoch ms） */
+  sentAt: number;
+  unknown: boolean;
+}
+
 export interface UsageRecord {
   id: string;
   kind: "generation" | "compaction";
@@ -27,6 +38,9 @@ export interface UsageRecord {
   unknown: boolean;
   error?: string;
 }
+
+/** 逐请求用量聚合结果；响应耗时由 TimingStore 另行附加在 queryUsage 上 */
+export type UsageReport = Omit<UsageSummary, "timing">;
 
 type UsageLine =
   | ({ t: "req" } & Partial<UsageRecord> & { id: string })
@@ -78,6 +92,36 @@ export class UsageStore {
 
   private ensureLoaded(): void {
     if (!this.loaded) this.load();
+  }
+
+  /**
+   * 供耗时统计关联：逐请求记录（含已解析的 conversationId）。
+   * 只暴露事实与归属，不派生累计总量。
+   */
+  async snapshot(): Promise<UsageRequestFact[]> {
+    this.ensureLoaded();
+    const cache = new Map<string, string | undefined>();
+    const out: UsageRequestFact[] = [];
+    for (const rec of this.records.values()) {
+      let conversationId = rec.conversationId;
+      if (!conversationId && rec.sessionId) {
+        if (!cache.has(rec.sessionId)) {
+          cache.set(rec.sessionId, this.resolveConversationId?.(rec.sessionId));
+        }
+        conversationId = cache.get(rec.sessionId);
+      }
+      const sentAt = Date.parse(rec.sentAt);
+      if (!Number.isFinite(sentAt)) continue;
+      out.push({
+        provider: rec.provider,
+        model: rec.model,
+        kind: rec.kind,
+        conversationId,
+        sentAt,
+        unknown: rec.unknown,
+      });
+    }
+    return out;
   }
 
   private appendLine(line: UsageLine): void {
@@ -146,7 +190,7 @@ export class UsageStore {
     });
   }
 
-  async query(range: UsageRange, now: Date = new Date(), source: UsageSourceFilter = "all", provider = ""): Promise<UsageSummary> {
+  async query(range: UsageRange, now: Date = new Date(), source: UsageSourceFilter = "all", provider = ""): Promise<UsageReport> {
     this.ensureLoaded();
     const sourceCache = new Map<string, UsageSource | undefined>();
     const sourceOf = async (rec: UsageRecord): Promise<UsageSource | undefined> => {
@@ -307,25 +351,42 @@ function rangeWindow(
   now: Date,
   records: Iterable<UsageRecord>,
 ): { start: Date; end: Date; buckets: UsageBucketKey[] } {
+  const bounds = usageRangeBounds(range, now, records);
+  return { ...bounds, buckets: usageBuckets(range, bounds.start, bounds.end) };
+}
+
+function usageBuckets(range: UsageRange, start: Date, end: Date): UsageBucketKey[] {
+  if (range === "today" || range === "yesterday") return hourBuckets(start);
+  if (range === "all") return monthBuckets(start, end);
+  return dayBuckets(start, end);
+}
+
+/**
+ * 时间区间的统计窗口 [start, end)：今天/昨天按自然日、周/上周从周一起算、月/上月按自然月、
+ * 累计（all）从最早一条记录所在月份起。耗时统计与用量统计共用这一口径。
+ */
+export function usageRangeBounds(
+  range: UsageRange,
+  now: Date,
+  records: Iterable<{ sentAt: string }>,
+): { start: Date; end: Date } {
   const today = startOfDay(now);
   const tomorrow = addDays(today, 1);
   if (range === "today" || range === "yesterday") {
     const start = range === "today" ? today : addDays(today, -1);
     const end = range === "today" ? tomorrow : today;
-    return { start, end, buckets: hourBuckets(start) };
+    return { start, end };
   }
   if (range === "week" || range === "lastWeek") {
     const monday = startOfWeek(now);
     const start = range === "week" ? monday : addDays(monday, -7);
-    const end = addDays(start, 7);
-    return { start, end, buckets: dayBuckets(start, end) };
+    return { start, end: addDays(start, 7) };
   }
   if (range === "month" || range === "lastMonth") {
     const firstThis = new Date(now.getFullYear(), now.getMonth(), 1);
     const firstNext = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     const start = range === "month" ? firstThis : new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const end = range === "month" ? firstNext : firstThis;
-    return { start, end, buckets: dayBuckets(start, end) };
+    return { start, end: range === "month" ? firstNext : firstThis };
   }
   // all：从最早记录月份到当前月份
   let earliest: Date | null = null;
@@ -337,8 +398,7 @@ function rangeWindow(
   const start = earliest
     ? new Date(earliest.getFullYear(), earliest.getMonth(), 1)
     : new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  return { start, end, buckets: monthBuckets(start, end) };
+  return { start, end: new Date(now.getFullYear(), now.getMonth() + 1, 1) };
 }
 
 /** 记录时间戳 → 该区间内的分桶 key */

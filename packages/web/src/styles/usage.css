@@ -203,6 +203,35 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+.usageTimingDispatch {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.usageTimingDispatch b {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.usageTimingCounts {
+  flex: none;
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.usageTimingStats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.usageTimingNote {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 @media (max-width: 720px) {
   #panelBody:has(.usageTotals),
   #panelBody:has(.usageToolbar) {

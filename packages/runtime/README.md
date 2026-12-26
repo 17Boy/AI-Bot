@@ -6,6 +6,7 @@
 - `src/entries.ts`：自定义 entry 定义（`sbot.user_message`/`sbot.internal_input`/`sbot.bot_message`/`sbot.question`/`sbot.answer`/`sbot.system_status`）与投影。
 - `src/worker-task.ts`：Worker anchor 后台任务 `sbot.worker.anchor`、`WorkerIndexDoc`、`WorkerBotReplySignal`（`sbot.worker.bot_reply`）。
 - `src/providers.ts`：按 `${botId}:` 前缀构造 pi-ai provider（四协议、API Key / 无认证 / OAuth），OAuth 凭据存 `<botDir>/credentials.json`。
+- `src/timing.ts`：逐轮响应耗时（`<botDir>/timing.jsonl`；运行边界、首增量/首个可见回复、Worker 调度与结算时间点，读统计时与用量事实关联）。
 - `src/usage.ts`：`streamSimple`/`completeSimple` 的 fetch 注入用量采集（`<botDir>/usage.jsonl`，`t:"req"`/`t:"res"`）与本地时区聚合查询。
 - `src/delete-worker.ts`：按 Durable 1.10.0 表结构做 Worker 行闭包清理（单事务 + `integrity_check`，升级 Durable 必须重跑回归）。
 - `src/log.ts`：JSON 日志与凭据脱敏。

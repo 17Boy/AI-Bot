@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useAppStore, currentBot } from "../../store/appStore";
 import { CustomSelect } from "../../components/CustomSelect";
 import type { Bot, SelectOption, UsageRange, UsageSourceFilter } from "../../types";
+import type { UsageTimingRow } from "@sbot/protocol";
 
 /** 把用量记录里的 provider 标识对应当前 Bot 的供应商配置（兼容 Bot 前缀与历史 key） */
 function findUsageProvider(bot: Bot, providerKey: string) {
@@ -85,6 +86,54 @@ function cacheHitRateLabel(input: number, cacheRead: number, cacheWrite: number)
   const promptTotal = input + cacheRead + cacheWrite;
   if (promptTotal <= 0) return "—";
   return `${Math.round((cacheRead / promptTotal) * 100)}%`;
+}
+
+/** 分段耗时：无样本用「—」，与 0 ms 区分 */
+function formatSegment(value: number | undefined, samples: number) {
+  if (samples === 0 || value === undefined) return "—";
+  return formatDuration(value);
+}
+
+function formatDuration(ms: number) {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1000;
+  return `${seconds.toFixed(1).replace(/\.0$/, "")} s`;
+}
+
+function timingModelLabel(bot: Bot, row: UsageTimingRow, allProviderKeys: string[]) {
+  if (!row.provider && !row.model) return "全部模型";
+  return usageModelLabel(bot, row.provider, row.model, allProviderKeys);
+}
+
+function TimingRow({
+  label,
+  row,
+}: {
+  label: string;
+  row: UsageTimingRow;
+}) {
+  const notes = [
+    row.noReply ? `无回复 ${row.noReply}` : "",
+    row.failed ? `失败 ${row.failed}` : "",
+    row.unmeasured ? `不可测 ${row.unmeasured}` : "",
+  ].filter(Boolean);
+  return (
+    <div className="usageRow usageTimingRow">
+      <div className="usageRowHead">
+        <span className="usageModelName">{label}</span>
+        <small className="usageTimingCounts">
+          {row.runs} 轮 · {row.requests} 请求
+        </small>
+      </div>
+      <div className="usageRowStats usageTimingStats">
+        <span><small>接收→运行</small><b>{formatSegment(row.median.recvToRun, row.samples.recvToRun)}</b></span>
+        <span><small>准备</small><b>{formatSegment(row.median.prep, row.samples.prep)}</b></span>
+        <span><small>首段</small><b>{formatSegment(row.median.firstVisible, row.samples.firstVisible)}</b></span>
+        <span><small>单轮</small><b>{formatSegment(row.median.turn, row.samples.turn)}</b></span>
+      </div>
+      {notes.length > 0 && <div className="usageTimingNote">{notes.join(" · ")}</div>}
+    </div>
+  );
 }
 
 function niceMax(value: number) {
@@ -382,6 +431,31 @@ export function UsagePanel() {
           ))
         ) : (
           <div className="empty">暂无用量</div>
+        )}
+      </section>
+      <section className="usageSection">
+        <div className="usageSectionHead">
+          <h3>响应耗时</h3>
+          {summary.timing.dispatch.samples > 0 && (
+            <div className="usageTimingDispatch">
+              <small>Worker 调度</small>
+              <b>{formatSegment(summary.timing.dispatch.medianMs, summary.timing.dispatch.samples)}</b>
+            </div>
+          )}
+        </div>
+        {summary.timing.overall.runs > 0 ? (
+          <>
+            {summary.timing.rows.length !== 1 && <TimingRow label="全部模型" row={summary.timing.overall} />}
+            {summary.timing.rows.map((row) => (
+              <TimingRow
+                key={`${row.provider}/${row.model}`}
+                label={timingModelLabel(bot, row, summary.providers)}
+                row={row}
+              />
+            ))}
+          </>
+        ) : (
+          <div className="empty">暂无耗时</div>
         )}
       </section>
     </>

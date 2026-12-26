@@ -556,6 +556,67 @@ export interface UsageModelRow {
   requests: number;
 }
 
+/**
+ * 响应耗时分段中位数（毫秒）。各段独立取样本中位数，不做相加推导；
+ * 缺样本的段不出现，前端显示「不可测」而不是 0。
+ */
+export interface UsageTimingMedian {
+  /** 接收→运行开始 */
+  recvToRun?: number;
+  /** 接收→纳入运行（合批等待） */
+  batch?: number;
+  /** 运行开始→首个模型请求发出（含排队、阻塞压缩与本地准备） */
+  prep?: number;
+  /** 运行时→首个模型文本增量 */
+  firstDelta?: number;
+  /** 运行时→首个用户可见回复 */
+  firstVisible?: number;
+  /** 运行开始→运行结束（单轮） */
+  turn?: number;
+}
+
+/** 各段实际参与计算中位数的轮次数 */
+export interface UsageTimingSamples {
+  recvToRun: number;
+  batch: number;
+  prep: number;
+  firstDelta: number;
+  firstVisible: number;
+  turn: number;
+}
+
+/** 按 provider/model 或整体聚合的一行耗时统计 */
+export interface UsageTimingRow {
+  provider: string;
+  model: string;
+  /** 可归属到该行的轮次总数 */
+  runs: number;
+  /** 这些轮次内的模型请求数（含生成、重试与压缩请求） */
+  requests: number;
+  /** 其中未取得 provider usage 的请求数 */
+  unknownRequests: number;
+  /** 有回复、无回复、失败/中止、单轮不可测的轮次数 */
+  replied: number;
+  noReply: number;
+  failed: number;
+  unmeasured: number;
+  median: UsageTimingMedian;
+  samples: UsageTimingSamples;
+}
+
+/** Worker 调度：Worker 创建→该 Worker 首个模型请求发出 */
+export interface UsageTimingDispatch {
+  medianMs?: number;
+  samples: number;
+}
+
+export interface UsageTimingSummary {
+  rows: UsageTimingRow[];
+  /** 范围内全部轮次（含无法归属到模型的行） */
+  overall: UsageTimingRow;
+  dispatch: UsageTimingDispatch;
+}
+
 export interface UsageSummary {
   range: UsageRange;
   source: UsageSourceFilter;
@@ -570,6 +631,8 @@ export interface UsageSummary {
   requests: number;
   series: UsageBucket[];
   models: UsageModelRow[];
+  /** 响应耗时分段统计（复用同样的时间范围、来源与供应商筛选） */
+  timing: UsageTimingSummary;
   /** 当前时间与来源范围内（供应商筛选前）出现过的原始 provider 标识，供筛选下拉使用 */
   providers: string[];
 }
