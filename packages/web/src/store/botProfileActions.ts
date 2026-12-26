@@ -6,7 +6,7 @@ import { removeBotFromServer } from "./serverState";
 import * as api from "../api/client";
 import { uid } from "../lib/utils";
 
-/** Bot 的创建、资料、删除、定义文件与记忆文件 */
+/** Bot 的创建、资料、删除与定义文件 */
 export function createBotProfileActions(env: BotEnv) {
   const { set, get, fail, ctx } = env;
 
@@ -236,54 +236,6 @@ export function createBotProfileActions(env: BotEnv) {
         });
       } catch (error) {
         // 网络或服务失败：保留 requestId，重试沿用同一个，避免重复压缩
-        fail(error);
-      }
-    },
-
-    saveMemoryFile: async (
-      originalPath: string,
-      nextPath: string,
-      content: string,
-    ): Promise<boolean> => {
-      const c = ctx();
-      if (!c) return false;
-      try {
-        const memory = await api.saveMemory(serverRef(c.server), c.bot.id, {
-          name: nextPath,
-          content,
-          ...(originalPath && originalPath !== nextPath ? { oldName: originalPath } : {}),
-        });
-        set((s) => {
-          const bot = findBot(s, c.serverId, c.bot.id);
-          if (bot) {
-            bot.memory = memory;
-            bot.memoryLoaded = true;
-            bot.counts = { ...bot.counts, memory: memory.length };
-          }
-          s.modal = null;
-        });
-        return true;
-      } catch (error) {
-        fail(error);
-        return false;
-      }
-    },
-
-    deleteMemoryFile: async (path: string) => {
-      const c = ctx();
-      if (!c) return;
-      try {
-        const memory = await api.deleteMemory(serverRef(c.server), c.bot.id, path);
-        set((s) => {
-          const bot = findBot(s, c.serverId, c.bot.id);
-          if (bot) {
-            bot.memory = memory;
-            bot.memoryLoaded = true;
-            bot.counts = { ...bot.counts, memory: memory.length };
-          }
-          s.modal = null;
-        });
-      } catch (error) {
         fail(error);
       }
     },

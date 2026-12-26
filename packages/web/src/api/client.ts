@@ -233,29 +233,6 @@ export async function listMemory(
   return apiFetch(server, Routes.memory(botId));
 }
 
-export async function saveMemory(
-  server: ServerRef,
-  botId: string,
-  input: { name: string; content: string; oldName?: string },
-): Promise<MemoryFileView[]> {
-  return apiFetch(server, Routes.memory(botId), {
-    method: "PUT",
-    json: input,
-  });
-}
-
-export async function deleteMemory(
-  server: ServerRef,
-  botId: string,
-  name: string,
-): Promise<MemoryFileView[]> {
-  return apiFetch(
-    server,
-    `${Routes.memory(botId)}?name=${encodeURIComponent(name)}`,
-    { method: "DELETE" },
-  );
-}
-
 export async function listSkills(
   server: ServerRef,
   botId: string,

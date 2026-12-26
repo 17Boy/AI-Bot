@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../../components/Icon";
+import { Markdown } from "../chat/Markdown";
 import { formatDateTime } from "../../lib/utils";
 import { DialogShell } from "../../components/DialogShell";
 import { currentBot, useAppStore } from "../../store/appStore";
@@ -49,9 +50,6 @@ export function MemoryPanel() {
       ) : (
         <div className="empty">还没有主题文件</div>
       )}
-      {addButton("添加主题文件", () =>
-        state.openModal({ kind: "memory-file", path: "" }),
-      )}
     </>
   );
 }
@@ -61,92 +59,23 @@ export function MemoryFileDialog({ path }: { path: string }) {
   const bot = currentBot(state);
   const memory = bot?.memory || [];
   const record = memory.find((f) => f.name === path);
-  const exists = !!record;
   const fixed = Object.hasOwn(coreMemory, path);
-  const initialContent = record?.content || "";
-  const title = fixed ? coreMemory[path] : exists ? "编辑文件" : "添加主题文件";
-
-  const [filePath, setFilePath] = useState(path);
-  const [content, setContent] = useState(initialContent);
+  const content = record?.content || "";
   if (!bot) return null;
 
   return (
     <DialogShell
-      title={title}
-      onSave={async () => {
-        let next = fixed ? path : filePath.trim().replaceAll("\\", "/");
-        if (
-          next.split("/").some((p) => !p.trim() || p === "." || p === "..") ||
-          next.includes(":")
-        ) {
-          state.showToast("请填写相对路径和文件名");
-          return false;
-        }
-        if (!/\.md$/i.test(next)) next += ".md";
-        if (!fixed) {
-          const names = memory.map((f) => f.name);
-          const key = next.toLowerCase();
-          if (
-            [...names.filter((n) => n !== path), ...Object.keys(coreMemory)].some(
-              (n) => {
-                const other = n.toLowerCase();
-                return (
-                  key === other ||
-                  key.startsWith(other + "/") ||
-                  other.startsWith(key + "/")
-                );
-              },
-            )
-          ) {
-            state.showToast("文件路径冲突，请换个名称");
-            return false;
-          }
-        }
-        if (exists && path === next && content === initialContent) return;
-        return await state.saveMemoryFile(path, next, content);
-      }}
+      title={fixed ? coreMemory[path] : path || "记忆"}
+      hideFooter
     >
-      {fixed ? (
-        <span className="muted">{path}</span>
-      ) : (
-        <label className="field">
-          <span>文件路径</span>
-          <input
-            name="path"
-            type="text"
-            required
-            value={filePath}
-            placeholder="项目/运行记录.md"
-            onChange={(e) => setFilePath(e.target.value)}
-          />
-        </label>
-      )}
-      <label className="field">
-        <span>内容</span>
-        <textarea
-          className="editor"
-          name="content"
-          spellCheck={false}
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-        />
-      </label>
-      {exists && !fixed && (
-        <button
-          type="button"
-          className="quiet danger"
-          id="deleteBotFile"
-          onClick={() =>
-            state.confirmDelete(
-              "删除文件？",
-              "该文件将从当前 Bot 的记忆中移除。",
-              () => state.deleteMemoryFile(path),
-            )
-          }
-        >
-          删除文件
-        </button>
-      )}
+      {fixed && <span className="muted">{path}</span>}
+      <div className="memoryView">
+        {content ? (
+          <Markdown text={content} className="memoryMd" />
+        ) : (
+          <div className="empty">还没有内容</div>
+        )}
+      </div>
     </DialogShell>
   );
 }

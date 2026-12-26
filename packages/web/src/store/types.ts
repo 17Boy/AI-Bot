@@ -257,12 +257,6 @@ export interface AppState {
   setBotModelRef: (ref: string) => Promise<void>;
   setBotThinking: (level: string) => Promise<void>;
   setSkillId: (id: string | null) => void;
-  saveMemoryFile: (
-    originalPath: string,
-    nextPath: string,
-    content: string,
-  ) => Promise<boolean>;
-  deleteMemoryFile: (path: string) => Promise<void>;
   saveCompaction: (botTokens: number, workerTokens: number) => Promise<void>;
   /** 读取主会话上下文压缩状态（估算用量、有效阈值、在途压缩与最近结果） */
   loadCompactionStatus: (botId: string) => Promise<void>;

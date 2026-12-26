@@ -1750,6 +1750,21 @@ textarea {
   overflow-wrap: anywhere;
   user-select: text;
 }
+.memoryView {
+  border: 1px solid var(--stroke);
+  background: var(--base);
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--ink);
+  max-height: clamp(200px, 52dvh, 520px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.memoryMd {
+  font-size: 14px;
+  line-height: 1.6;
+}
 .check {
   display: flex;
   align-items: center;
