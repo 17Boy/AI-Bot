@@ -1,14 +1,14 @@
-import { currentServer, useAppStore } from "../store/appStore";
+import { useAppStore } from "../store/appStore";
 import { useMessageNotes } from "../features/chat/notes/messageNotesStore";
 import { useDocNotes } from "../features/viewer/docNotes";
 
 /**
  * 桌面壳更新桥：
  * - 只在本机 Electron 窗口存在 `window.sbotDesktop` 时生效；
- * - 响应主进程发起的草稿/本机活跃 Bot 查询（只回忙闲与 id，不上传草稿内容）；
- * - 把主进程返回的命令/核验结果用现有 toast 反馈。
+ * - 响应主进程发起的草稿查询（只回是否有未发内容，不上传草稿内容）；
+ * - 把主进程返回的命令结果与失败核验结果用现有 toast 反馈（成功更新不通知）。
  */
-export function computeDesktopDraftState(): { hasDraft: boolean; localBotId: string | null } {
+export function computeDesktopDraftState(): { hasDraft: boolean } {
   const app = useAppStore.getState();
   let hasDraft = false;
   for (const server of app.servers) {
@@ -40,9 +40,7 @@ export function computeDesktopDraftState(): { hasDraft: boolean; localBotId: str
 
   const doc = useDocNotes.getState();
   if (
-    doc.pending ||
     doc.quick ||
-    doc.stashedPending ||
     doc.editing ||
     Object.values(doc.notes).some((list) => list.some((item) => item.status !== "sent")) ||
     Object.values(doc.reply).some((text) => (text || "").trim().length > 0)
@@ -50,9 +48,7 @@ export function computeDesktopDraftState(): { hasDraft: boolean; localBotId: str
     hasDraft = true;
   }
 
-  const server = currentServer(app);
-  const local = !!server?.local;
-  return { hasDraft, localBotId: local && server?.active ? server.active : null };
+  return { hasDraft };
 }
 
 export function installDesktopUpdateBridge(): void {
@@ -62,7 +58,7 @@ export function installDesktopUpdateBridge(): void {
     if (result?.message) useAppStore.getState().showToast(result.message);
   });
   bridge.onUpdateResult?.((result) => {
-    if (result?.message) useAppStore.getState().showToast(result.message);
+    if (result?.ok === false && result?.message) useAppStore.getState().showToast(result.message);
   });
   bridge.onDraftStateQuery?.((queryId) => {
     const state = computeDesktopDraftState();

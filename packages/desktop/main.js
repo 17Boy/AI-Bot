@@ -81,7 +81,6 @@ let lastUpdateFailureHandledAt = 0;
 let requestUpdateCheck = null;
 let draftQuerySeq = 0;
 const pendingDraftQueries = new Map();
-let lastLocalBotId = null;
 let downloadPrefs = { path: "下载", ask: true };
 let windowPrefs = { launch: false, minimize: true };
 let loginItemApplied = null;
@@ -135,7 +134,6 @@ function normalizePendingRecord(raw) {
     fromVersion: raw.fromVersion,
     toVersion: raw.toVersion,
     source: raw.source === "auto" || raw.source === "command" || raw.source === "window" ? raw.source : "window",
-    botId: typeof raw.botId === "string" && raw.botId ? raw.botId : null,
     startedAt: typeof raw.startedAt === "string" ? raw.startedAt : new Date().toISOString(),
   };
 }
@@ -151,10 +149,8 @@ function normalizeResultRecord(raw) {
     ok: raw.ok === true,
     message: typeof raw.message === "string" ? raw.message : "",
     source: typeof raw.source === "string" ? raw.source : "window",
-    botId: typeof raw.botId === "string" && raw.botId ? raw.botId : null,
     verifiedAt: typeof raw.verifiedAt === "string" ? raw.verifiedAt : new Date().toISOString(),
-    systemNotified: raw.systemNotified === true,
-    botNotified: raw.botNotified === true,
+    failureNotified: raw.failureNotified === true,
     rendererNotified: raw.rendererNotified === true,
   };
 }
@@ -678,7 +674,8 @@ function sendCommandResult(result) {
 
 function pushResultToRendererIfLoaded(force = false) {
   const result = desktopUpdateRecord.result;
-  if (!result || result.rendererNotified) return;
+  // 成功不弹任何提示；只有失败结果需要回渲染层提示
+  if (!result || result.ok || result.rendererNotified) return;
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   if (!force && mainWindow.webContents.isLoading()) return;
   mainWindow.webContents.send("update:result", result);
@@ -790,9 +787,7 @@ ipcMain.on("update:draft-state-reply", (event, queryId, payload) => {
     entry.resolve(null);
     return;
   }
-  const localBotId = typeof payload.localBotId === "string" && payload.localBotId ? payload.localBotId : null;
-  if (localBotId) lastLocalBotId = localBotId;
-  entry.resolve({ hasDraft: payload.hasDraft === true, localBotId });
+  entry.resolve({ hasDraft: payload.hasDraft === true });
 });
 
 function validateReadyCandidate() {
@@ -848,42 +843,27 @@ function markUpdateError(reason) {
   pushUpdateState();
 }
 
-async function postDesktopNotice(botId, text, requestId) {
-  if (!botId || !backendDesktopToken) return false;
-  try {
-    await desktopApiFetch("/__desktop/update/notice", {
-      method: "POST",
-      body: { botId, text, requestId },
-    });
-    return true;
-  } catch (error) {
-    logDesktop("update.notice_failed", { error: String(error?.stack || error), status: error?.body?.error });
-    return false;
-  }
-}
-
+/**
+ * 处理一次重启核验结果：成功只落状态与日志，不弹系统通知、不向任何 Bot 写入；
+ * 失败才弹系统通知并经渲染层 toast 提示（都是幂等的失败反馈，重启后不重复）。
+ */
 async function deliverUpdateResult() {
   const result = desktopUpdateRecord.result;
   if (!result) return;
   let changed = false;
-  if (!result.systemNotified) {
-    const shown = showSystemNotice(
-      result.ok ? `Sbot 已更新至 ${result.toVersion}` : "Sbot 更新核验失败",
-      result.message,
-    );
-    if (shown) {
-      result.systemNotified = true;
+  if (result.ok) {
+    if (!result.failureNotified || !result.rendererNotified) {
+      result.failureNotified = true;
+      result.rendererNotified = true;
       changed = true;
     }
+    if (changed) saveDesktopUpdateState();
+    return;
   }
-  if (result.botId && !result.botNotified) {
-    const ok = await postDesktopNotice(
-      result.botId,
-      `[Sbot 桌面更新] ${result.message}`,
-      `desktop-update:${result.requestId}`,
-    );
-    if (ok) {
-      result.botNotified = true;
+  if (!result.failureNotified) {
+    const shown = showSystemNotice("Sbot 更新核验失败", result.message);
+    if (shown) {
+      result.failureNotified = true;
       changed = true;
     }
   }
@@ -920,11 +900,9 @@ async function verifyPendingUpdateOnStartup() {
     ok,
     message,
     source: pending.source,
-    botId: pending.botId,
     verifiedAt: new Date().toISOString(),
-    systemNotified: false,
-    botNotified: !pending.botId,
-    rendererNotified: false,
+    failureNotified: ok,
+    rendererNotified: ok,
   };
   desktopUpdateRecord.pending = null;
   saveDesktopUpdateState();
@@ -958,24 +936,16 @@ async function installReadyUpdate(source, existingRequestId) {
   installInProgress = true;
   idleSince = 0;
   const requestId = existingRequestId || newUpdateRequestId();
-  const rendererState = await queryRendererState().catch(() => null);
-  const botId = rendererState?.localBotId || lastLocalBotId || null;
   desktopUpdateRecord.pending = {
     requestId,
     fromVersion: appVersion,
     toVersion: updateState.version,
     source,
-    botId,
     startedAt: new Date().toISOString(),
   };
   desktopUpdateRecord.result = null;
   saveDesktopUpdateState();
-  logDesktop("update.install", {
-    version: updateState.version,
-    source,
-    requestId,
-    botId: botId ? "yes" : "no",
-  });
+  logDesktop("update.install", { version: updateState.version, source, requestId });
   try {
     autoUpdater.quitAndInstall(true, true);
   } catch (error) {

@@ -51,8 +51,8 @@ npm run desktop:build
 - 立即更新指令：本机客户端本机服务会话输入整条 `/update-restart`（或「更新并重启」「立即更新重启」「请帮我更新重启」等固定短句，整条精确匹配、无附件/目录/引用），不发送为聊天消息。主进程校验可信主窗口 sender、主 frame、渲染层 `nativeEvent.isTrusted`（`payload.trusted`）、窗口聚焦、`powerMonitor.getSystemIdleTime() <= 5`、`payload.local`、白名单命令，任一不满足即拒绝并提示；通过后不等空闲、不看草稿，就绪则立即安装，否则置 `immediateUpdateIntent`，下载完成后自动安装；无更新时提示「当前已是最新版本，未重启」。远程聊天/模型文本不会进入该路径。
 - 就绪包校验（安装门槛）：目标版本严格更高；真实缓存目录（`%LOCALAPPDATA%\<updaterCacheDirName>`）下 `pending/update-info.json` 的 `fileName` 精确等于 `Sbot-Setup-<version>.exe`、`sha512` 非空、安装文件存在且非空；只用本轮 `update-downloaded` 的版本。`installed-version` 标记仍用于尽力清理差分缓存，失败只记日志。
 - 安装单飞（`installInProgress`）：`quitAndInstall` 抛错或 15 秒内未退出会回滚 pending、报 `install_not_triggered`，提示「未能启动安装程序，未重启」。
-- 重启后核验：退出前写 `pending`（`requestId`/`fromVersion`/`toVersion`/`source`/`botId`）；新主进程启动后核对 `app.getVersion()` 与后端 `/api/health` 版本一致，生成 `result`，经系统通知与私有 token 通道 `POST /__desktop/update/notice` 向后端追加幂等、不入模型上下文的 `[Sbot 桌面更新]` Bot 会话消息（`requestId` 幂等）。重复启动不重复投递；安装器未拉起新进程时只能下次启动补核。
-- 后端私有通道：子后端经 `SBOT_DESKTOP_TOKEN` 获得每进程随机 token，仅在拿到 token 时注册 `GET /__desktop/update/idle` 与 `POST /__desktop/update/notice`，`x-sbot-desktop-token` + `timingSafeEqual` 校验；无 token/错 token 403，无安装/重启接口。
+- 重启后核验：退出前写 `pending`（`requestId`/`fromVersion`/`toVersion`/`source`）；新主进程启动后核对 `app.getVersion()` 与后端 `/api/health` 版本一致，生成 `result` 并记 `update.verify` 日志。**不向任何 Bot 写消息、成功不弹通知**；仅核验失败时弹系统通知 + 界面 toast（按 `result` 幂等，重启后不重复）。设置页更新状态与更新入口不受影响；安装器未拉起新进程时只能下次启动补核。
+- 后端私有通道：子后端经 `SBOT_DESKTOP_TOKEN` 获得每进程随机 token，仅在拿到 token 时注册只读 `GET /__desktop/update/idle`，`x-sbot-desktop-token` + `timingSafeEqual` 校验；无 token/错 token 403，无安装/重启接口，也无向 Bot 写消息的接口。
 - 更新源为公开的 `github.com/fukcrz/sbot` Release（`publish` 配置在 `package.json` 的 `build` 字段）；应用版本取 `packages/desktop/package.json` 的 `version`；发版用 `npm run release:prepare -- <x.y.z> [push]`，GitHub Actions 自动构建并上传安装包与 `latest.yml`。
 - 发版说明由 `scripts/release-notes.mjs` 按上一标签到当前提交的非 `chore`/`docs`/`test`/`style`/`build`/`ci` 提交标题生成，写入 GitHub Release body，客户端更新窗口直接展示该内容。
 - 首次启用：旧版本不含本功能，需先人工安装包含本功能的新版本，再在本机设置「更新」区开启「空闲时自动安装更新」（默认关，非安装版显示「仅安装版支持」）；之后版本自动更新，或在本机会话输入 `/update-restart`。

@@ -84,9 +84,6 @@ export interface SbotService {
       error?: string;
     }>;
   }>;
-  /** 重启核验后向指定 Bot 追加一条不进入模型上下文的可见结果（requestId 幂等） */
-  appendDesktopNotice(botId: string, input: { text: string; requestId: string }): Promise<{ messageId: string }>;
-
   // ---- Bot ----
   listBots(includeArchived?: boolean): BotSummary[];
   getBot(botId: string): BotSummary;

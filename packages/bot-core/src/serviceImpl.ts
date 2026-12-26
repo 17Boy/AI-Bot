@@ -109,18 +109,6 @@ export class BotCoreService implements SbotService, CoreHost, TaskHost {
     return { idle, bots };
   }
 
-  async appendDesktopNotice(botId: string, input: { text: string; requestId: string }): Promise<{ messageId: string }> {
-    const id = typeof botId === "string" ? botId.trim() : "";
-    if (!id) throw new Error("botId 不能为空");
-    const text = typeof input?.text === "string" ? input.text.trim() : "";
-    const requestId = typeof input?.requestId === "string" ? input.requestId.trim() : "";
-    if (!text) throw new Error("text 不能为空");
-    if (!requestId) throw new Error("requestId 不能为空");
-    this.core.assertActive(id);
-    if (!this.core.handles.has(id)) throw new Error("Bot 不存在或未打开");
-    return this.core.runtimeOf(id).appendBotMessage({ text, requestId });
-  }
-
   listBots(includeArchived = false): BotSummary[] {
     return this.core.listBots(includeArchived);
   }
