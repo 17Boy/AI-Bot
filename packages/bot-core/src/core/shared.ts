@@ -124,15 +124,15 @@ export function validateQuestionTimeout(input: QuestionTimeout): QuestionTimeout
 }
 
 /**
- * 文档批注入参校验与归一：文件名必填、至少一条批注；原文、评论与条数按上限截断。
- * 原文与评论都可以为空（整篇意见没有原文，只选不评没有评论），但不能同时为空。
+ * 文档批注入参校验与归一：文件名必填；items 可为空（不选文、只对整份文档做整体回复），
+ * 非空时原文与评论可单独为空但不能同时为空；原文、评论与条数按上限截断。
  */
 export function normalizeDocQuote(value: unknown): DocQuote {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw badRequest("docQuote 必须是对象", "doc_quote_invalid");
   const raw = value as { path?: unknown; name?: unknown; items?: unknown };
   if (typeof raw.name !== "string" || raw.name.trim() === "") throw badRequest("docQuote.name 必须是非空字符串", "doc_quote_invalid");
   if (raw.path !== undefined && typeof raw.path !== "string") throw badRequest("docQuote.path 必须是字符串", "doc_quote_invalid");
-  if (!Array.isArray(raw.items) || raw.items.length === 0) throw badRequest("docQuote.items 不能为空", "doc_quote_invalid");
+  if (!Array.isArray(raw.items)) throw badRequest("docQuote.items 必须是数组", "doc_quote_invalid");
   const items = raw.items.slice(0, DOC_QUOTE_MAX_ITEMS).map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw badRequest("docQuote.items 必须是对象数组", "doc_quote_invalid");
     const entry = item as { excerpt?: unknown; comment?: unknown };

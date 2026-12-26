@@ -2023,16 +2023,20 @@ function quoteTextFor(quote: MessageQuote, text: string): string {
   return head;
 }
 
-/** 文档批注的模型可见文本：文件与路径，每条批注的原文逐行加 `> ` 与用户意见；整篇意见没有原文。 */
+/**
+ * 文档批注的模型可见文本：文件与路径，每条批注的原文逐行加 `> ` 与用户意见；
+ * 没有选文批注时明确说明是用户对整份文档的回复，整体回复只拼一次。
+ */
 function docQuoteTextFor(docQuote: DocQuote, text: string): string {
-  const lines = ["用户批注了文档", `文件：${docQuote.name}`];
+  const annotated = docQuote.items.length > 0;
+  const lines = [annotated ? "用户批注了文档" : "用户回复了文档", `文件：${docQuote.name}`];
   if (docQuote.path) lines.push(`路径：${docQuote.path}`);
   docQuote.items.forEach((item, index) => {
     lines.push(`批注 ${index + 1}`);
     if (item.excerpt) lines.push("原文：", ...item.excerpt.split("\n").map((line) => `> ${line}`));
     if (item.comment) lines.push(`意见：${item.comment}`);
   });
-  if (text) lines.push("用户补充：", text);
+  if (text) lines.push(annotated ? "用户补充：" : "用户回复：", text);
   return lines.join("\n");
 }
 

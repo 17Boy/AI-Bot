@@ -1,6 +1,6 @@
 /**
  * 文档批注的前端状态（仅内存，刷新丢失）：按 Bot + 文件路径保存批注，
- * 以及批注面板的开关、正在写的批注与定位标记。
+ * 以及批注面板的开关、选文后的轻量编辑器与定位标记。
  */
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
@@ -21,15 +21,15 @@ export type DocNoteStatus = "draft" | "sending" | "sent" | "failed";
 
 export interface DocNote {
   id: string;
-  /** 选中的原文（空白已归一、超上限已截断）；整篇意见为空 */
+  /** 选中的原文（空白已归一、超上限已截断）；历史整篇意见为空 */
   excerpt: string;
-  /** 原文在文档归一文本中的起始偏移；整篇意见为 -1 */
+  /** 原文在文档归一文本中的起始偏移；历史整篇意见为 -1 */
   offset: number;
   /** 原文是文档里的第几次出现（偏移失效时按它找回） */
   occurrence: number;
   comment: string;
   status: DocNoteStatus;
-  /** 合并发送后的用户消息 id */
+  /** 合并发送或独立整体回复发送后的用户消息 id */
   messageId?: string;
 }
 
@@ -63,16 +63,12 @@ export interface DocQuick {
 interface DocNotesState {
   notes: Record<string, DocNote[]>;
   panelOpen: boolean;
-  /** 正在写的新批注（尚未加入列表，不留高亮） */
-  pending: { key: string; draft: DocDraft; comment: string; focus?: boolean } | null;
   /** 选文后进入的轻量编辑器：独立于列表面板，完成即收、键盘即收 */
   quick: DocQuick | null;
-  /** 每个文档的「整体回复」文字（随批注合并发送，退出查看器保留） */
+  /** 每个文档的「整体回复」文字（可与选文批注合并发送，也可不选文单独发送整份文档；退出查看器保留） */
   reply: Record<string, string>;
   /** 整体回复输入框是否展开（按文档记，默认收起，避免固定区挤掉批注列表） */
   replyOpen: Record<string, boolean>;
-  /** 暂存的新批注：去编辑已有草稿时先把没写完的新批注收起来，编辑完恢复，不丢草稿 */
-  stashedPending: { key: string; draft: DocDraft; comment: string } | null;
   /** 正在编辑的草稿 */
   editing: { key: string; id: string; comment: string } | null;
   /** 面板与文档互相定位的当前批注 */
@@ -87,7 +83,7 @@ interface DocNotesState {
   sheetPx: number;
   sheet: DocSheet;
 
-  openPanel: (key: string, draft?: DocDraft) => void;
+  openPanel: (key: string) => void;
   closePanel: () => void;
   /** 选文后打开轻量批注编辑器（不打开列表面板） */
   openQuick: (key: string, draft: DocDraft, anchor?: DocQuick["anchor"]) => void;
@@ -97,9 +93,6 @@ interface DocNotesState {
   addQuickNote: (key: string, draft: DocDraft, comment: string) => void;
   setReply: (key: string, text: string) => void;
   setReplyOpen: (key: string, open: boolean) => void;
-  setPendingComment: (comment: string) => void;
-  cancelPending: () => void;
-  addNote: (key: string, draft: DocDraft, comment: string) => void;
   startEditing: (key: string, id: string) => void;
   setEditingComment: (comment: string) => void;
   cancelEditing: () => void;
@@ -127,11 +120,9 @@ export const useDocNotes = create<DocNotesState>()(
   immer<DocNotesState>((set) => ({
     notes: {},
     panelOpen: false,
-    pending: null,
     quick: null,
     reply: {},
     replyOpen: {},
-    stashedPending: null,
     editing: null,
     activeId: null,
     docTick: 0,
@@ -140,32 +131,16 @@ export const useDocNotes = create<DocNotesState>()(
     sheetPx: 0,
     sheet: "half",
 
-    openPanel: (key, draft) =>
+    openPanel: () =>
       set((s) => {
         s.panelOpen = true;
         s.editing = null;
-        s.stashedPending = null;
         // 主动打开管理面板时收起轻量编辑器（不同时占屏）
         s.quick = null;
-        if (!draft) {
-          s.pending = null;
-          return;
-        }
-        // 同一处原文重新点「批注」时保留写到一半的评论（比如收起键盘后重新选中）
-        const prev =
-          s.pending &&
-          s.pending.key === key &&
-          s.pending.draft.offset === draft.offset &&
-          s.pending.draft.excerpt === draft.excerpt
-            ? s.pending.comment
-            : "";
-        s.pending = { key, draft, comment: prev, focus: true };
       }),
     closePanel: () =>
       set((s) => {
         s.panelOpen = false;
-        s.pending = null;
-        s.stashedPending = null;
         s.editing = null;
       }),
     openQuick: (key, draft, anchor) =>
@@ -173,8 +148,6 @@ export const useDocNotes = create<DocNotesState>()(
         // 轻量编辑器独立出现：收起管理面板（若开着），不新建列表
         s.panelOpen = false;
         s.editing = null;
-        s.stashedPending = null;
-        s.pending = null;
         const prev =
           s.quick &&
           s.quick.key === key &&
@@ -212,32 +185,10 @@ export const useDocNotes = create<DocNotesState>()(
       set((s) => {
         s.replyOpen[key] = open;
       }),
-    setPendingComment: (comment) =>
-      set((s) => {
-        if (s.pending) s.pending.comment = comment;
-      }),
-    cancelPending: () =>
-      set((s) => {
-        s.pending = null;
-      }),
-    addNote: (key, draft, comment) =>
-      set((s) => {
-        const note: DocNote = { id: uid(), ...draft, comment, status: "draft" };
-        const list = s.notes[key] ?? [];
-        // 按原文在文档中的先后排序，方便对照阅读
-        const at = list.findIndex((item) => item.offset > note.offset);
-        if (at < 0) list.push(note);
-        else list.splice(at, 0, note);
-        s.notes[key] = list;
-        s.pending = null;
-        s.activeId = note.id;
-      }),
     startEditing: (key, id) =>
       set((s) => {
         const note = s.notes[key]?.find((item) => item.id === id);
         if (!note || note.status !== "draft") return;
-        if (s.pending && s.pending.key === key) s.stashedPending = s.pending;
-        s.pending = null;
         s.editing = { key, id, comment: note.comment };
       }),
     setEditingComment: (comment) =>
@@ -247,10 +198,6 @@ export const useDocNotes = create<DocNotesState>()(
     cancelEditing: () =>
       set((s) => {
         s.editing = null;
-        if (s.stashedPending) {
-          s.pending = { ...s.stashedPending, focus: false };
-          s.stashedPending = null;
-        }
       }),
     saveEditing: (latest) =>
       set((s) => {
@@ -258,14 +205,10 @@ export const useDocNotes = create<DocNotesState>()(
         const note = editing && s.notes[editing.key]?.find((item) => item.id === editing.id);
         if (!editing || !note) return;
         const text = (latest ?? editing.comment).trim();
-        // 整篇意见没有原文，评论不能为空；带原文的允许只选不评
+        // 历史整篇意见没有原文，评论不能为空；带原文的允许只选不评
         if (!note.excerpt && !text) return;
         note.comment = text;
         s.editing = null;
-        if (s.stashedPending) {
-          s.pending = { ...s.stashedPending, focus: false };
-          s.stashedPending = null;
-        }
       }),
     removeNote: (key, id) =>
       set((s) => {
@@ -308,10 +251,8 @@ export const useDocNotes = create<DocNotesState>()(
       }),
     enterDoc: (key) =>
       set((s) => {
-        if (s.pending && s.pending.key !== key) s.pending = null;
         if (s.quick && s.quick.key !== key) s.quick = null;
         if (s.editing && s.editing.key !== key) s.editing = null;
-      if (s.stashedPending && s.stashedPending.key !== key) s.stashedPending = null;
         s.activeId = null;
         s.missing = {};
       }),

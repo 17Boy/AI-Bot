@@ -373,15 +373,18 @@ export interface MessageQuote {
   attachments?: QuotedAttachment[];
 }
 
-/** 文档批注里的一条：选中的原文（可为空，表示对整篇的意见）与用户的评论（可为空，表示只选不评） */
+/** 文档批注里的一条：选中的原文（历史整篇意见为空）与用户的评论（可为空，表示只选不评） */
 export interface DocQuoteItem {
-  /** 选中的原文（纯文本，超 2000 字截断）；整篇意见时为空 */
+  /** 选中的原文（纯文本，超 2000 字截断）；历史整篇意见批注为空 */
   excerpt: string;
   /** 用户的评论或问题 */
   comment: string;
 }
 
-/** 文档批注：用户对某个文档的多条批注合并成一条用户消息时随消息保存的结构化引用 */
+/**
+ * 文档批注：用户对某个文档的多条选文批注合并成一条用户消息时随消息保存的结构化引用。
+ * 不选文、只对整份文档发整体回复时 items 为空，正文即整体回复；历史整篇意见批注保留为空 excerpt 的条目。
+ */
 export interface DocQuote {
   /** 文件路径，语义同 Attachment.path；无法取得路径时为空 */
   path: string;

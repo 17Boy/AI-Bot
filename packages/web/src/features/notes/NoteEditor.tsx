@@ -15,7 +15,7 @@ export function submitOnEnter(
 
 /**
  * 单条批注的小编辑器：原文一行预览 + 意见输入框 + 取消/完成。
- * 文档查看器与普通消息批注阅读页共用；整篇意见（没有原文）时意见必填（红色 * 由 required 驱动）。
+ * 目前只用于文档批注面板内联编辑；历史整篇意见（没有原文）时意见必填（红色 * 由 required 驱动）。
  */
 export function NoteEditor({
   excerpt,
@@ -41,7 +41,7 @@ export function NoteEditor({
   useEffect(() => {
     if (autoFocus) ref.current?.focus({ preventScroll: true });
   }, [autoFocus]);
-  // 整篇意见没有原文，评论必填；带原文的允许只选不评
+  // 历史整篇意见没有原文，评论必填；带原文的允许只选不评
   const required = !excerpt;
   const canSubmit = !required || !!value.trim();
   return (

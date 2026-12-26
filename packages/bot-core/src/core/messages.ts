@@ -276,7 +276,7 @@ export function createMessages(core: Core) {
       const bot = core.readBot(botId);
       const text = typeof req.text === "string" ? req.text : "";
       const inputs = req.attachments ?? [];
-      // 文档批注单独成一条消息：正文与附件都可以为空
+      // 文档批注单独成一条消息：带选文批注时正文与附件都可以为空；不选文时 items 为空，正文必填
       const docQuote = req.docQuote === undefined ? undefined : normalizeDocQuote(req.docQuote);
       // 普通消息批注：先校验结构与长度（在解析附件之前，不合法时不留下已上传/复制的附件）
       const rawNotes = req.messageNotes === undefined ? undefined : normalizeMessageNotes(req.messageNotes);
@@ -293,7 +293,7 @@ export function createMessages(core: Core) {
           return { messageId: note.messageId, role: source.role as MessageNoteItem["role"], excerpt: note.excerpt, comment: note.comment };
         });
       }
-      if (text.trim() === "" && inputs.length === 0 && !docQuote && !messageNotes) throw badRequest("消息内容为空");
+      if (text.trim() === "" && inputs.length === 0 && !docQuote?.items.length && !messageNotes) throw badRequest("消息内容为空");
       const attachments: Attachment[] = [];
       for (const input of inputs) {
         attachments.push(await core.resolveAttachmentInput(bot, input));
