@@ -9,7 +9,7 @@
 - 事项/事件/交付物已持久化到 Bot 目录 `matters.json`，service/API 与边界校验已提供，Web 有只读事项面板并每 3 秒刷新（隔离后端 + 真实模型下桌面/移动浏览器复核通过）；Bot 侧事项工具已接入，核心校验枚举和旧目标版本交付物；完整 Worker 关联、验收/交付与重启恢复工作流仍未完成。
 - 调度器已实现持久队列消费和默认有限批处理边界（300ms、8 条、12,000 字符，先到边界提交）；用户消息、启动检查/Routine 与 Worker 报告均接入队列，提交成功后才标为已处理。2026-12-24 隔离实测通过：一次输入只一条可见用户消息、重复 `requestId` 幂等、连续消息保序、崩溃后 `pending` 事件重启重放并产生真实回复、优雅重启消息 id 集合不变；Worker 优先级仍按状态与报告文本关键词分类，无运行断言。
 - Worker 报告已改为结构化短字段（`status`/`summary`/`issues`/`artifacts`/`workerSelfCheck`/`nextAction`）；真实模型实测完成报告以 `priority=acceptance` 入队并标 `handled`；分组汇总与完整验收/交付工作流仍未完成。
-- 提问超时已改为写入提醒并保留问题可回答，旧过期路径仅兼容读取；2026-12-24 隔离实测通过：真实模型 `ask_user` → 崩溃重启 → 超时提醒创建并 admission、问题保持可回答且可作答；界面侧回答入口未做浏览器验收。
+- 提问超时已改为写入提醒并保留问题可回答，旧过期路径仅兼容读取；2026-12-24 隔离实测通过：真实模型 `ask_user` → 崩溃重启 → 超时提醒创建并 admission、问题保持可回答且可作答；2026-12-26 隔离浏览器走查通过（忙时与重启后迟答点击、不重复提醒、迟答关联原问题，39/39），见 `docs/运行验证记录.md`。
 - 紧凑可用模型目录已由 Bot 扩展注入；Bot 已有 `memory_list/read/write/delete` 记忆维护工具（真实模型实测写入/列出/删除通过），压缩前自动整理记忆尚未实现。
 
 ## 依赖
@@ -65,7 +65,7 @@
 - [ ] Bot 判断继续或转为等待用户并处理其他事项；晚到回答先判断是否仍适用于当前目标版本，不覆盖已发生处理结果；事项变化或问题不再需要时才关闭；待答问题跨历史窗口、压缩和重启可查询。
 - [ ] 处理现有 `packages/runtime/src/question-timeout.ts` 写入 `sbot.question_expired`、禁用选项及 `message.expired`/界面“已超时未回答”的旧过期路径，使其符合目标或停用并记录迁移。
 - 依赖：T1。
-- 证据：部分实现：`packages/runtime/src/question-timeout.ts`、`runtime.ts`、`entries.ts` 已写入 `sbot.question_timeout_nudge`，问题保持可回答，旧 `sbot.question_expired` 仅兼容读取；2026-12-24 隔离实测：真实模型 `ask_user` → 崩溃重启 → 超时提醒创建并 admission、问题保持可回答且可作答（见运行验证记录）；晚到回答的界面入口未做浏览器验收。
+- 证据：部分实现：`packages/runtime/src/question-timeout.ts`、`runtime.ts`、`entries.ts` 已写入 `sbot.question_timeout_nudge`，问题保持可回答，旧 `sbot.question_expired` 仅兼容读取；2026-12-24 隔离实测：真实模型 `ask_user` → 崩溃重启 → 超时提醒创建并 admission、问题保持可回答且可作答（见运行验证记录）；2026-12-26 隔离浏览器走查通过：忙时与重启后迟答点击、不重复提醒、迟答向模型关联原问题、普通作答回归，39/39（见运行验证记录）。
 
 ### T7 记忆维护与压缩结果分离
 

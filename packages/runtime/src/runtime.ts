@@ -346,7 +346,7 @@ export class Runtime implements BotRuntime {
     if (!created) {
       await root.commit((tx) => tx.appendEntry(QuestionTimeoutNudgeEntry, root.id, { data: { messageId: id, time: now } }), ROOT);
     }
-    const text = `用户暂时未回答提问：「${data?.question ?? ""}」。用户可能暂时没空，请根据已有信息决定是否先继续处理；该问题仍可回答。`;
+    const text = `用户暂未回应提问：「${data?.question ?? ""}」。你可以搁置，或按已有信息自行安排；用户稍后作答会另行送达。`;
     await root.submit(
       {
         type: "input",
@@ -1115,6 +1115,20 @@ export class Runtime implements BotRuntime {
       return true;
     }, ROOT);
     if (!accepted) return;
+    // 已提醒过用户暂未回应的提问：迟答内容带上原问题，供模型准确关联；用户可见文本仍只是回答本身。
+    const latest = await this.allRootEntries();
+    const late = this.questionReminderHandled(latest, id);
+    const lateQuestionEntry = late
+      ? latest.find((entry) => entry.kind === QuestionEntry.kind && String(entry.id) === id)
+      : undefined;
+    const lateQuestion = lateQuestionEntry ? (entryData<{ question?: string }>(lateQuestionEntry)?.question ?? "") : "";
+    const content = late
+      ? [
+          "用户回答了你之前提出的提问（此前已提醒用户暂未回应）",
+          ...(lateQuestion ? [`问题：${lateQuestion}`] : []),
+          `回答：${choice}`,
+        ].join("\n")
+      : choice;
     const taskId = this.questionTasks.get(id);
     this.questionTasks.delete(id);
     if (taskId) {
@@ -1126,7 +1140,7 @@ export class Runtime implements BotRuntime {
     await root.submit(
       {
         type: "input",
-        content: withInputTime(choice, "消息时间") as never,
+        content: withInputTime(content, "消息时间") as never,
         requestId: answerRequestId,
         onAbort: "keep",
         entry: {
