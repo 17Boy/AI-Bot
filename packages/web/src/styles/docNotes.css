@@ -131,12 +131,33 @@ mark.docMark[data-active] {
   font-size: 14px;
   font-weight: 600;
 }
+/* 面板内图标按钮用透明底，不再叠查看器顶栏的圆形底 */
+#viewer .docNotes .docNoteHead .ib,
+#viewer .docNotes .docNotesHead .ib {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: 10px;
+  color: var(--muted);
+  transition: background-color 0.15s;
+}
+@media (hover: hover) and (pointer: fine) {
+  #viewer .docNotes .docNoteHead .ib:hover,
+  #viewer .docNotes .docNotesHead .ib:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+}
+#viewer .docNotes .docNoteHead .ib:active,
+#viewer .docNotes .docNotesHead .ib:active {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  transform: none;
+}
 .docNotesList {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 12px;
+  padding: 8px 10px;
 }
 .docNotesEmpty {
   padding: 28px 0;
@@ -148,16 +169,17 @@ mark.docMark[data-active] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 12px;
   background: var(--card);
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: background-color 0.15s;
 }
 .docNote.active {
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 78%, transparent);
 }
 .docNoteHead {
   display: flex;
@@ -186,9 +208,13 @@ mark.docMark[data-active] {
 .docNoteStatus.bad {
   color: var(--red);
 }
+/* 原文去掉内层底框，改用左侧细线 + 弱化字色；意见用正文级字号，层次更清楚 */
 .docNote .quote.docNoteExcerpt {
   margin: 0;
-  padding: 5px 9px;
+  padding: 0 0 0 9px;
+  border-radius: 0;
+  border-left: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  background: transparent;
   color: var(--muted);
 }
 .docNote .quote.docNoteExcerpt .quoteText {
@@ -199,8 +225,9 @@ mark.docMark[data-active] {
   color: var(--muted);
 }
 .docNoteComment {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
+  color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -232,7 +259,7 @@ mark.docMark[data-active] {
 .docNotesInput {
   flex: 0 0 auto;
   min-height: 0;
-  padding: 10px 12px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--line);
 }
 .docNotesFoot {
@@ -268,14 +295,18 @@ mark.docMark[data-active] {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  gap: 8px;
+  gap: 6px;
 }
-/* 输入态原文预览限高并优先让位，长选区也不能把输入框与添加/取消挤出可视区 */
+/* 输入态原文预览：去掉内层底框，限高并优先让位 */
 .docNoteEditor .quote.docNoteExcerpt {
   flex: 0 1 auto;
   min-height: 0;
   max-height: 78px;
   margin: 0;
+  padding: 0 0 0 9px;
+  border-radius: 0;
+  border-left: 2px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  background: transparent;
   overflow: hidden;
   color: var(--muted);
 }
@@ -298,7 +329,9 @@ mark.docMark[data-active] {
 .docNoteLabel {
   align-self: flex-start;
   font-size: 12px;
+  line-height: 1.3;
   color: var(--muted);
+  white-space: nowrap;
 }
 /* 必填标识：整篇意见没有原文，评论必填（由 textarea 的 required 驱动） */
 .docNoteField:has(textarea:required) > .docNoteLabel::after {
@@ -311,11 +344,22 @@ mark.docMark[data-active] {
   min-height: 62px;
   max-height: 160px;
   padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--base);
+  color: var(--ink);
   font-size: 14px;
   line-height: 1.55;
   resize: none;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* 聚焦只保留单层强调色描边，避免全局 focus-visible 外圈叠成双线 */
+.docNotes textarea:focus,
+.docNotes textarea:focus-visible {
+  outline: 0;
+  border-color: color-mix(in srgb, var(--accent) 75%, var(--line));
+  box-shadow: none;
 }
 .docNoteActions {
   display: flex;
@@ -336,6 +380,9 @@ mark.docMark[data-active] {
   height: 40px;
   min-height: 40px;
 }
+.docNotes.typing .docNotesInput {
+  padding: 6px 12px 8px;
+}
 .docNotes.typing .docNoteEditor textarea {
   min-height: 46px;
   max-height: 132px;
@@ -353,6 +400,15 @@ mark.docMark[data-active] {
 }
 .docNotes.sheet.typing .docNotesRow button {
   min-height: 42px;
+}
+@media (max-width: 720px) {
+  .docNotes.sheet .docNote {
+    padding: 9px 11px;
+  }
+  .docNotes.sheet.typing .docNotesHead {
+    height: 38px;
+    min-height: 38px;
+  }
 }
 /* 可视高度极矮（键盘占比大或横屏）时：收起非输入态底栏与标签，优先保证输入、光标与添加/取消完整可见可点 */
 .docNotes[data-compact="true"]:not(.typing) .docNotesFoot {

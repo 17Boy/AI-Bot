@@ -51,12 +51,10 @@ export function NoteEditor({
           <span className="quoteWho">原文</span>
           <span className="quoteText">{excerpt}</span>
         </div>
-      ) : (
-        <div className="docNoteWhole">整篇</div>
-      )}
+      ) : null}
       <div className="docNoteField">
         <label className="docNoteLabel" htmlFor={id}>
-          意见
+          {excerpt ? "意见" : "整篇意见"}
         </label>
         <textarea
           ref={ref}
