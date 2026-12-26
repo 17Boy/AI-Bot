@@ -133,6 +133,7 @@ mark.docMark[data-active] {
 }
 /* 面板内图标按钮用透明底，不再叠查看器顶栏的圆形底 */
 #viewer .docNotes .docNoteHead .ib,
+#viewer .docNotes .docNoteTools .ib,
 #viewer .docNotes .docNotesHead .ib {
   background: transparent;
   backdrop-filter: none;
@@ -143,11 +144,13 @@ mark.docMark[data-active] {
 }
 @media (hover: hover) and (pointer: fine) {
   #viewer .docNotes .docNoteHead .ib:hover,
+  #viewer .docNotes .docNoteTools .ib:hover,
   #viewer .docNotes .docNotesHead .ib:hover {
     background: color-mix(in srgb, var(--ink) 8%, transparent);
   }
 }
 #viewer .docNotes .docNoteHead .ib:active,
+#viewer .docNotes .docNoteTools .ib:active,
 #viewer .docNotes .docNotesHead .ib:active {
   background: color-mix(in srgb, var(--ink) 14%, transparent);
   transform: none;
@@ -181,6 +184,63 @@ mark.docMark[data-active] {
   background: color-mix(in srgb, var(--accent) 12%, var(--card));
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 78%, transparent);
 }
+/* 桌面轻量阅读列表：无卡片底/外框、去「草稿」头行与整块蓝灰选中底/粗蓝边；
+   原文弱化左细线、意见主色，条目之间只用细分隔线，编辑删除图标挂在草稿右上 */
+.docNotes:not(.sheet) .docNotesList {
+  padding: 4px 2px 8px;
+}
+.docNotes:not(.sheet) .docNote {
+  position: relative;
+  gap: 4px;
+  margin-bottom: 0;
+  padding: 10px 12px 10px 14px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  border-radius: 0;
+  background: transparent;
+  transition: background-color 0.15s;
+}
+.docNotes:not(.sheet) .docNote:last-child {
+  border-bottom-color: transparent;
+}
+.docNotes:not(.sheet) .docNote:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.docNotes:not(.sheet) .docNote.active {
+  background: transparent;
+  box-shadow: none;
+}
+.docNotes:not(.sheet) .docNote.active .docNoteExcerpt {
+  border-left-color: color-mix(in srgb, var(--accent) 78%, transparent);
+}
+.docNotes:not(.sheet) .docNote[data-status="draft"] .docNoteHead,
+.docNotes:not(.sheet) .docNote[data-replied="true"] .docNoteHead {
+  display: none;
+}
+.docNotes:not(.sheet) .docNote[data-status="draft"] > .docNoteExcerpt {
+  padding-right: 54px;
+}
+.docNotes:not(.sheet) .docNoteTools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+#viewer .docNotes:not(.sheet) .docNoteTools .ib {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+.docNotes:not(.sheet) .docNoteTools .ib svg {
+  width: 15px;
+  height: 15px;
+}
+.docNotes:not(.sheet) .docNoteLinks {
+  margin-left: -8px;
+}
+/* 移动端弹层列表视觉待原型选稿，当前保留原卡片样式；下面通用规则只作用在移动弹层 */
 .docNoteHead {
   display: flex;
   align-items: center;
@@ -256,12 +316,6 @@ mark.docMark[data-active] {
   font-size: 12px;
   color: var(--accent);
 }
-.docNotesInput {
-  flex: 0 0 auto;
-  min-height: 0;
-  padding: 8px 12px 10px;
-  border-top: 1px solid var(--line);
-}
 .docNotesFoot {
   flex: none;
   display: flex;
@@ -270,7 +324,7 @@ mark.docMark[data-active] {
   padding: 10px 12px max(12px, var(--safe-b, env(safe-area-inset-bottom, 0px)));
   border-top: 1px solid var(--line);
 }
-/* 底栏一行开关：[整篇意见][整体回复][发送 N 条]（整篇/整体回复按需展开，平时只占一行，把空间留给列表） */
+/* 底栏一行：[整体回复][发送]（整体回复按需展开；没有选文批注时它单独针对整份文档发送） */
 .docNotesRow {
   display: flex;
   align-items: stretch;
@@ -372,16 +426,13 @@ mark.docMark[data-active] {
   white-space: nowrap;
 }
 
-/* 软键盘弹起的输入态：收起把手、压紧头部，把键盘上方的空间留给输入框与「添加/取消」 */
+/* 软键盘弹起的输入态：收起把手、压紧头部，把键盘上方的空间留给输入框与操作 */
 .docNotes.typing .docSheetHandle {
   display: none;
 }
 .docNotes.typing .docNotesHead {
   height: 40px;
   min-height: 40px;
-}
-.docNotes.typing .docNotesInput {
-  padding: 6px 12px 8px;
 }
 .docNotes.typing .docNoteEditor textarea {
   min-height: 46px;
@@ -399,7 +450,7 @@ mark.docMark[data-active] {
   padding: 8px 12px calc(8px + var(--safe-b, env(safe-area-inset-bottom, 0px)));
 }
 .docNotes.sheet.typing .docNotesRow button {
-  min-height: 42px;
+  min-height: 44px;
 }
 @media (max-width: 720px) {
   .docNotes.sheet .docNote {
