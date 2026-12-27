@@ -48,7 +48,7 @@
 ### 桌面、浏览器与远程访问
 
 - **Windows 客户端**：自带本地后端，支持托盘后台运行、桌面通知和打开本机附件所在目录。
-- **Web 界面**：从电脑或手机浏览器连接同一后端，查看历史消息并继续对话。
+- **Web 界面**：从电脑或手机浏览器连接同一后端，查看历史消息并继续对话。设置访问密码后，网页与远程客户端需要先密码登录。
 - **多服务器**：在「设置 → 服务器」添加远程后端，按服务器切换 Bot。不同后端不共享会话或任务。
 
 ## 快速开始
@@ -57,7 +57,7 @@
 
 从 [GitHub Releases](https://github.com/fukcrz/sbot/releases/latest) 的 **Assets** 下载 `Sbot-Setup-<版本号>.exe`，按向导安装。支持 Windows x64，无需另装 Node.js。
 
-安装版会自动检查更新并在后台下载。点击左下角的更新入口可查看更新说明，下载完成后选择「更新并重启」。
+安装版会自动检查更新并在后台下载。点击左下角的更新入口可查看更新说明，下载完成后选择「更新并重启」。也可以在「设置 → 常规」开启「空闲时自动安装更新」（默认关闭），由客户端在没有进行中任务时自行安装重启；或在聊天输入框发送 `/update-restart` 立即更新并重启。
 
 ### 创建第一个 Bot
 
@@ -127,7 +127,7 @@ npm run desktop
 | `SBOT_DATA_DIR` | 见上文 | 指定数据目录，开发时可用独立目录隔离数据 |
 | `SBOT_HOST` | `127.0.0.1` | 后端监听地址，默认仅本机可访问 |
 | `SBOT_PORT` | `7268` | 后端端口；修改时注意同步调整 [Vite 代理](packages/web/vite.config.ts) |
-| `SBOT_SECRET` | 未设置 | 启用 API 访问鉴权，`/api/health` 除外 |
+| `SBOT_SECRET` | 未设置 | 启用 API 访问鉴权，`/api/health` 除外；设置后优先于桌面端设置的访问密码 |
 | `SBOT_STATIC_DIR` | `packages/web/dist` | 源码后端托管的 Web 静态文件目录 |
 | `SBOT_LOG_LEVEL` | `info` | 后端日志级别 |
 | `SBOT_VERSION` | 后端内置版本 | 覆盖健康检查和日志中的版本号，桌面版传入应用版本 |
@@ -136,7 +136,7 @@ npm run desktop
 
 数据目录可能包含 API Key 和远程服务器凭据，请勿公开分享。分享 `.sbot.zip` 前，请在导出时取消勾选「包含供应商 API Key」。
 
-远程访问前请设置 `SBOT_SECRET`，并通过可信网络或加密连接访问。API 请求使用 `Authorization: Bearer <secret>`，详情见[接口契约](docs/接口契约.md)。
+远程访问前请先设置访问密码：在 Sbot 桌面端「设置 → 访问密码」里设置（也可用环境变量 `SBOT_SECRET`），并通过可信网络或加密连接访问。网页登录接受 HTTP 与 HTTPS，HTTPS 下会话 Cookie 带 `Secure`。API 请求使用 `Authorization: Bearer <secret>`，详情见[接口契约](docs/接口契约.md)。
 
 ## 项目结构
 
