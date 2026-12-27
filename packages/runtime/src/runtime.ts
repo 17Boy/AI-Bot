@@ -1866,7 +1866,7 @@ export class Runtime implements BotRuntime {
 
   async readSessionEntries(
     conversationId: string,
-    input: { limit?: number; cursor?: string; kinds?: string[] } = {},
+    input: { limit?: number; cursor?: string; kinds?: string[]; order?: "ascending" | "descending" } = {},
   ): Promise<{ items: EntryRecord[]; next?: string }> {
     const convNum = Number(conversationId);
     if (!Number.isFinite(convNum)) throw new Error(`无效的会话：${conversationId}`);
@@ -1884,7 +1884,9 @@ export class Runtime implements BotRuntime {
         throw new Error("无效的会话读取游标");
       }
     }
-    const page = await conv.entries({ order: "ascending" }, limit, cursor, ROOT);
+    // 默认自旧到新；传 descending 时自新到旧（游标随首次请求的 order 继续，不能中途换序）
+    const order = input.order === "descending" ? "descending" : "ascending";
+    const page = await conv.entries({ order }, limit, cursor, ROOT);
     const kinds = input.kinds ? new Set(input.kinds) : undefined;
     return {
       items: page.items.filter((entry) => !kinds || kinds.has(entry.kind)),

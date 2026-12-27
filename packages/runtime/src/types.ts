@@ -356,8 +356,8 @@ export interface BotRuntime {
   getWorker(conversationId: string): Promise<WorkerInfo | null>;
   /** 列出当前 Bot 主会话及其 Worker 会话。 */
   listSessions(): Promise<Array<{ conversationId: string; kind: "bot" | "worker"; title: string; status?: string; cwd?: string; lastActiveAt?: string }>>;
-  /** 分页读取本 Bot 会话的原始 Durable entries。 */
-  readSessionEntries(conversationId: string, input?: { limit?: number; cursor?: string; kinds?: string[] }): Promise<{ items: EntryRecord[]; next?: string }>;
+  /** 分页读取本 Bot 会话的原始 Durable entries；`order` 默认自旧到新，`descending` 自新到旧。 */
+  readSessionEntries(conversationId: string, input?: { limit?: number; cursor?: string; kinds?: string[]; order?: "ascending" | "descending" }): Promise<{ items: EntryRecord[]; next?: string }>;
 
   // ---- 通用后台任务（Routine/定时由 bot-core 定义任务类型并在此调度） ----
   createBackgroundTask(input: {
