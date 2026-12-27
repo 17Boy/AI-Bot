@@ -12,7 +12,7 @@ import { localTimeText } from "@sbot/runtime";
 import { truncatedToolCallRecoveryHook } from "./truncationRecovery.ts";
 import { createCompactionHooks } from "./compactionHooks.ts";
 import { sharedBotPromptSections } from "./sharedPrompts.ts";
-import { fail, ok } from "./toolResult.ts";
+import { endTurnIf, fail, ok, silentFinish } from "./toolResult.ts";
 import { TOOL_NAME_PROBE, extensionToolNames } from "./toolNames.ts";
 import { formatEnvConfig, formatOtherBot, formatOtherBotIdentity, formatWorkerInfo, timeText } from "./infoFormat.ts";
 import { badRequest, isDirectory } from "./util.ts";
@@ -43,6 +43,17 @@ function askUserTool(host: CoreHost, botId: string): ToolRegistration {
         return fail(error);
       }
     },
+  });
+}
+
+/** 本轮没有用户可见的新信息、也没有要继续的动作时显式静默结束：不产生消息，也不再请求模型。 */
+function silentFinishTool(): ToolRegistration {
+  return defineTool({
+    name: "silent_finish",
+    description:
+      "本轮没有用户可见的新信息、也没有要继续的动作时调用：静默结束本轮，不产生消息、不更新未读与侧栏预览、不触发通知，也不会再请求模型。需要汇报、需要用户决定或还要继续做事时不要调用。调用时不要附带文字，也不要与其他工具同时调用（同轮还有别的工具时本轮不会静默结束）。",
+    parameters: obj({}),
+    execute: async () => silentFinish(),
   });
 }
 
@@ -131,6 +142,12 @@ function workerCreate(host: CoreHost, botId: string): ToolRegistration {
       model: opt(str()),
       thinking: opt(str()),
       cwd: opt(str()),
+      endTurn: opt(
+        bool({
+          description:
+            "派工成功且这一轮不需要再说话时设为 true：本轮直接结束，不再请求模型生成「已安排 Worker」这类回复；工具失败时不生效。只在确实无需依据派工结果决策、也没有要汇报或交付的内容时才用，不要每次派工都设。",
+        }),
+      ),
     }),
     execute: async (args) => {
       try {
@@ -156,7 +173,10 @@ function workerCreate(host: CoreHost, botId: string): ToolRegistration {
           message: task,
           ...(peerOrigin ? { peerOrigin } : {}),
         });
-        return ok(`已创建 Worker ${conversationId}（${title}），执行完成后会通知你。\n发送时间：${localTimeText()}`);
+        return endTurnIf(
+          args.endTurn,
+          ok(`已创建 Worker ${conversationId}（${title}），执行完成后会通知你。\n发送时间：${localTimeText()}`),
+        );
       } catch (error) {
         return fail(error);
       }
@@ -367,7 +387,18 @@ function workerTools(host: CoreHost, botId: string): ToolRegistration[] {
       name: "worker_send",
       description:
         "给已有 Worker 发消息：同项目、同事项、同职责且授权一致的后续续派优先用它，只给变化量；职责变了（如编码转发布/部署/审查）不机械复用，改派新 Worker 并给准确文件路径。也可用于补充信息、调整要求或让它继续执行。Worker 正在执行时会在当前工具轮结束后收到并加入当前执行，原任务与已完成的进度保留，消息里写清补充或改动的内容；Worker 正在等 Bot 答复（ask_bot）时只作回答。可用 model/thinking 同时换该 Worker 的模型与思考等级（model 用『供应商/模型』，原会话上下文保留，从下一次请求生效）；Worker 因模型服务不可用失败（model_error / no_model）时就换模型续跑原会话，不必重派新 Worker。",
-      parameters: obj({ workerId: str(), message: str(), model: opt(str()), thinking: opt(str()) }),
+      parameters: obj({
+        workerId: str(),
+        message: str(),
+        model: opt(str()),
+        thinking: opt(str()),
+        endTurn: opt(
+          bool({
+            description:
+              "续派成功且这一轮不需要再说话时设为 true：本轮直接结束，不再请求模型生成确认语；工具失败时不生效。只在确实无需继续决策、也没有要汇报或交付的内容时才用，不要每次续派都设。",
+          }),
+        ),
+      }),
       execute: async (args) => {
         try {
           const message = args.message.trim();
@@ -394,7 +425,10 @@ function workerTools(host: CoreHost, botId: string): ToolRegistration[] {
           }
           const peerOrigin = await runtime.currentPeerOrigin();
           await runtime.sendWorkerMessage(worker.conversationId, message, undefined, peerOrigin ?? undefined);
-          return ok(`已发送给 Worker ${worker.conversationId}${switched}\n发送时间：${localTimeText()}`);
+          return endTurnIf(
+            args.endTurn,
+            ok(`已发送给 Worker ${worker.conversationId}${switched}\n发送时间：${localTimeText()}`),
+          );
         } catch (error) {
           return fail(error);
         }
@@ -573,6 +607,7 @@ export const BOT_EXTENSION_NAME = "sbot-bot";
 export function createBotExtension(host: CoreHost, botId: string): Extension {
   const tools: ToolRegistration[] = [
     askUserTool(host, botId),
+    silentFinishTool(),
     sendFilesTool(host, botId),
     notifyUserTool(host, botId),
     sendToBotTool(host, botId),
