@@ -86,8 +86,7 @@ export function MermaidStage({
     (w: number, h: number) => Math.min(1, w / nw, h / nh),
     [nw, nh],
   );
-  // 可读字号对应的最小比例（80%：15 单位字号 → 12px）。低于它文字必然过小读不清，
-  // 因此缩放只停留两档语义：≥可读比例，或直接到「适应窗口」全貌，不落在中间的模糊小字档。
+  // 默认/双击回读用的可读字号比例（80%：15 单位字号 → 12px）；不限制用户缩放到更低比例
   const READABLE_SCALE = Math.min(1, READABLE_PX / FONT_UNITS);
 
   /**
@@ -112,17 +111,8 @@ export function MermaidStage({
       const { availW, availH, cx, cy } = geom();
       const fit = fitOf(availW, availH);
       const cur = viewRef.current;
-      let ns = clamp(target, fit, MAX_SCALE);
-      // 落在「全貌 < 比例 < 可读」之间的小字档一律归到全貌（居中适应），避免停在文字过小、看着发糊的中间比例
-      if (ns < READABLE_SCALE - 1e-4 && ns > fit + 1e-4) {
-        if (Math.abs(fit - cur.s) < 1e-6) return;
-        fitRef.current = fit;
-        fitModeRef.current = true;
-        dblRef.current = null;
-        setAtFit(true);
-        commit({ s: fit, x: 0, y: 0 });
-        return;
-      }
+      // 缩放全范围连续（fit..MAX_SCALE），不限制中间比例；默认可读比例只由初始视图与双击给出
+      const ns = clamp(target, fit, MAX_SCALE);
       if (Math.abs(ns - cur.s) < 1e-6) return;
       const ax = px ?? cx;
       const ay = py ?? cy;
@@ -365,15 +355,7 @@ export function MermaidStage({
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         const { availW, availH, cx, cy } = geom();
         const fit = fitOf(availW, availH);
-        let ns = clamp((gesture.s0 * d) / gesture.d0, fit, MAX_SCALE);
-        // 捏合同样不落在可读与全貌之间的小字档：低于可读且高于全貌时归到居中全貌
-        if (ns < READABLE_SCALE - 1e-4 && ns > fit + 1e-4) {
-          fitModeRef.current = true;
-          dblRef.current = null;
-          setAtFit(true);
-          commit({ s: fit, x: 0, y: 0 });
-          return;
-        }
+        const ns = clamp((gesture.s0 * d) / gesture.d0, fit, MAX_SCALE);
         // 初始双指中点下的图内容点跟随当前中点：缩放与双指平移同时成立
         const qx = (gesture.mid0.x - cx - gesture.x0) / gesture.s0;
         const qy = (gesture.mid0.y - cy - gesture.y0) / gesture.s0;
