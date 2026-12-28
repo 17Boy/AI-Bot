@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { currentBot, useAppStore } from "../../store/appStore";
 import { Icon } from "../../components/Icon";
 import { ImageMenu } from "../../components/ImageMenu";
@@ -9,6 +16,9 @@ import { ViewerTools } from "./ViewerTools";
 import { useViewerGestures } from "./useViewerGestures";
 import { docKey, useDocNotes } from "./docNotes";
 import { TodoViewerButton } from "../todos/TodoViewerButton";
+
+/** 箭头按下后允许的位移（px）：按下后手抖几像素仍算点击，超过即视为取消 */
+const NAV_SLOP_PX = 12;
 
 export function Viewer() {
   const viewer = useAppStore((s) => s.viewer);
@@ -45,6 +55,43 @@ function ViewerDialog() {
     image: ImageTarget;
   } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+
+  /**
+   * 两侧箭头的指针状态：按下即捕获指针，松手时 click 一定落在这个按钮上（圆角外/轻微出界不再丢点击），
+   * 位移超过 slop 视为拖拽取消。键盘激活（Enter/Space）没有 pointerdown，照旧直接切换。
+   */
+  const navPress = useRef<{ id: number; x: number; y: number; cancelled: boolean } | null>(null);
+  const navHandlers = {
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (e.button) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      navPress.current = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        cancelled: false,
+      };
+    },
+    onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      const press = navPress.current;
+      if (!press || press.id !== e.pointerId) return;
+      if (
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) > NAV_SLOP_PX
+      ) {
+        press.cancelled = true;
+      }
+    },
+    onPointerCancel: () => {
+      navPress.current = null;
+    },
+  };
+  /** 箭头点击：按下后拖走的不切图（也不误关），其余按一次切一张；键盘激活不受指针状态影响 */
+  const stepNav = (delta: number, keyboard = false) => {
+    const press = keyboard ? null : navPress.current;
+    navPress.current = null;
+    if (press?.cancelled) return;
+    stepViewer(delta);
+  };
   const count = viewer.items.length;
   const canSwipe = kind === "image" && count > 1;
   const prevItem = canSwipe
@@ -172,7 +219,8 @@ function ViewerDialog() {
         data-act="prev"
         title="上一张"
         hidden={viewer.items.length === 1}
-        onClick={() => stepViewer(-1)}
+        {...navHandlers}
+        onClick={(e) => stepNav(-1, e.detail === 0)}
       >
         <Icon name="chevron-left" />
       </button>
@@ -204,7 +252,8 @@ function ViewerDialog() {
         data-act="next"
         title="下一张"
         hidden={viewer.items.length === 1}
-        onClick={() => stepViewer(1)}
+        {...navHandlers}
+        onClick={(e) => stepNav(1, e.detail === 0)}
       >
         <Icon name="chevron-right" />
       </button>

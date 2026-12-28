@@ -2208,6 +2208,20 @@ footer {
 #viewer .ib:active {
   transform: scale(0.94);
 }
+/* 图片切换箭头例外：按下只缩图标。上面的 :active 缩体会顶掉箭头居中用的 translateY(-50%)，
+   按下瞬间按钮整体下跳 18px，长按松手就落在按钮外（点不到、不切图），这里保持居中并只缩图标。 */
+#viewer > button[data-act="prev"]:active,
+#viewer > button[data-act="next"]:active {
+  transform: translateY(-50%);
+}
+#viewer > button[data-act="prev"] svg,
+#viewer > button[data-act="next"] svg {
+  transition: transform 0.15s;
+}
+#viewer > button[data-act="prev"]:active svg,
+#viewer > button[data-act="next"]:active svg {
+  transform: scale(0.94);
+}
 #viewer .viewerStage {
   position: absolute;
   inset: 0;
@@ -2463,6 +2477,14 @@ footer {
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
+}
+/* 视觉上仍是 36px 圆底，命中区外扩到 60×60：圆角与圆外几像素的点击不再穿到底层空白而误关查看器 */
+#viewer > button[data-act="prev"]::before,
+#viewer > button[data-act="next"]::before {
+  content: "";
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
 }
 #viewer > button[data-act="prev"] {
   left: 8px;
