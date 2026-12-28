@@ -771,8 +771,8 @@ export function AccessPage() {
   const savePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (password.length < 12) {
-      setError("访问密码至少 12 个字符");
+    if (password.length === 0) {
+      setError("请输入访问密码");
       return;
     }
     if (password !== confirmPassword) {
@@ -897,7 +897,7 @@ export function AccessPage() {
               <button className="primary" type="submit" disabled={busy}>{hasPassword ? "修改密码" : "设置密码"}</button>
             </div>
           </form>
-          <p className="muted">{hasPassword ? "修改后，其他设备上的登录全部失效。至少 12 个字符。" : "至少 12 个字符。"}</p>
+          {hasPassword ? <p className="muted">修改后，其他设备上的登录全部失效。</p> : null}
           {hasPassword ? (
             <div className="accessDanger">
               <button className="secondary" type="button" disabled={busy} onClick={() => setClearOpen(true)}>

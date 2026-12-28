@@ -99,7 +99,6 @@ const SESSION_COOKIE = "sbot_session";
 const HOST_SESSION_COOKIE = "__Host-sbot_session";
 const REMEMBER_MAX_AGE = 30 * 24 * 60 * 60;
 const MAX_PASSWORD_BYTES = 256;
-const MIN_PASSWORD_LENGTH = 12;
 // scrypt 存储参数；每次验证从记录读取参数，便于以后提高成本而无需迁移旧记录。
 const SCRYPT_N = 65536;
 const SCRYPT_R = 8;
@@ -431,9 +430,6 @@ export class AuthService {
   private validatePassword(password: unknown): string {
     if (typeof password !== "string" || password.length === 0) {
       throw new AuthError(400, "请输入访问密码", "PASSWORD_REQUIRED");
-    }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      throw new AuthError(400, `访问密码至少 ${MIN_PASSWORD_LENGTH} 个字符`, "PASSWORD_TOO_SHORT");
     }
     if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
       throw new AuthError(400, "访问密码过长", "PASSWORD_TOO_LONG");
