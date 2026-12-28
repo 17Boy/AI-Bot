@@ -9,6 +9,9 @@ const MAX_SCALE = 8;
 const FONT_UNITS = 15;
 const READABLE_PX = 12;
 const TAP_SLOP = 6;
+/** 双击/双触判定：两次按下的间隔与落点容差 */
+const DBL_TAP_MS = 320;
+const DBL_TAP_DIST = 28;
 
 interface View {
   /** 1 = SVG 原生尺寸（100%）；与窗口无关，标签直接显示 s×100% */
@@ -47,6 +50,10 @@ export function MermaidStage({
   // 初始缩放（可读字号）与适应窗口（整图可见）两种基准
   const fitRef = useRef(1);
   const fitModeRef = useRef(false);
+  // 双击/双触放大前后的视图，用于「再次双击缩小」还原到双击前的位置
+  const dblRef = useRef<{ zoomed: View; base: View; baseFit: boolean } | null>(null);
+  // 触屏双触已由自定义检测处理，之后浏览器若补发 dblclick 用该时刻去重
+  const lastTouchDblRef = useRef(0);
   const nw = vb.width || 1;
   const nh = vb.height || 1;
 
@@ -80,15 +87,18 @@ export function MermaidStage({
     [nw, nh],
   );
 
-  /** 边界：图大于可视区时四条边都能贴到边缘；小于可视区时居中 */
+  /**
+   * 边界按轴独立：某轴图大于可视区时该轴四条边可贴边（不拖出空白）；
+   * 该轴图小于等于可视区时不设边界，可任意方向自由拖动（与图片查看器一致）。
+   */
   const clampView = useCallback(
     (s: number, x: number, y: number): View => {
       const { availW, availH } = geom();
       const w = nw * s;
       const h = nh * s;
-      const mx = Math.max(0, (w - availW) / 2);
-      const my = Math.max(0, (h - availH) / 2);
-      return { s, x: clamp(x, -mx, mx), y: clamp(y, -my, my) };
+      const nx = w > availW + 0.5 ? clamp(x, -(w - availW) / 2, (w - availW) / 2) : x;
+      const ny = h > availH + 0.5 ? clamp(y, -(h - availH) / 2, (h - availH) / 2) : y;
+      return { s, x: nx, y: ny };
     },
     [geom, nw, nh],
   );
@@ -107,6 +117,7 @@ export function MermaidStage({
       const nx = ax - cx - (ax - cx - cur.x) * k;
       const ny = ay - cy - (ay - cy - cur.y) * k;
       fitModeRef.current = false;
+      dblRef.current = null;
       commit(clampView(ns, nx, ny));
     },
     [clampView, fitOf, geom, commit],
@@ -118,6 +129,7 @@ export function MermaidStage({
     const fit = fitOf(availW, availH);
     fitRef.current = fit;
     fitModeRef.current = true;
+    dblRef.current = null;
     setAtFit(true);
     commit({ s: fit, x: 0, y: 0 });
   }, [geom, fitOf, commit]);
@@ -134,6 +146,7 @@ export function MermaidStage({
     const x = w > availW ? (w - availW) / 2 : 0;
     const y = h > availH ? (h - availH) / 2 : 0;
     fitModeRef.current = false;
+    dblRef.current = null;
     setAtFit(false);
     commit({ s, x, y });
   }, [geom, fitOf, nw, nh, commit]);
@@ -173,6 +186,39 @@ export function MermaidStage({
     ro.observe(stage);
     return () => ro.disconnect();
   }, [clampView, fitOf, fitWindow, geom, commit]);
+
+  /**
+   * 双击/双触切换：当前未放大（≤ 适应窗口）时以落点 (px,py) 为锚放大到「可读或 2.5 倍适应」；
+   * 已是双击放大态时再次双击还原到双击前的视图（位置与比例都不变）。
+   */
+  const dblToggle = useCallback(
+    (px: number, py: number) => {
+      const { availW, availH, cx, cy } = geom();
+      const fit = fitOf(availW, availH);
+      const cur = viewRef.current;
+      const prev = dblRef.current;
+      if (prev && Math.abs(cur.s - prev.zoomed.s) < 1e-6) {
+        dblRef.current = null;
+        fitModeRef.current = prev.baseFit;
+        setAtFit(prev.baseFit);
+        commit(clampView(prev.base.s, prev.base.x, prev.base.y));
+        return;
+      }
+      const readableS = Math.min(MAX_SCALE, Math.max(fit, Math.min(1, READABLE_PX / FONT_UNITS)));
+      const target = Math.min(MAX_SCALE, Math.max(cur.s * 2.5, readableS));
+      if (target <= cur.s + 1e-6) return;
+      const k = target / cur.s;
+      // 落点在舞台坐标内才作为锚（点在标题/工具栏不参与）
+      const ax = clamp(px, cx - availW / 2, cx + availW / 2);
+      const ay = clamp(py, cy - availH / 2, cy + availH / 2);
+      const next = clampView(target, ax - cx - (ax - cx - cur.x) * k, ay - cy - (ay - cy - cur.y) * k);
+      dblRef.current = { zoomed: next, base: { ...cur }, baseFit: fitModeRef.current };
+      fitModeRef.current = false;
+      setAtFit(false);
+      commit(next);
+    },
+    [clampView, commit, fitOf, geom],
+  );
 
   // 滚轮：指针处锚定缩放；阻止冒泡，不带动背后聊天滚动
   useEffect(() => {
@@ -225,6 +271,23 @@ export function MermaidStage({
       | { type: "drag"; px: number; py: number; x: number; y: number; moved: boolean; target: EventTarget | null }
       | { type: "pinch"; d0: number; mid0: { x: number; y: number }; s0: number; x0: number; y0: number };
     let gesture: Gesture | null = null;
+    let closeTimer = 0;
+    let tap: { t: number; x: number; y: number } | null = null;
+    const clearClose = () => {
+      if (closeTimer) {
+        window.clearTimeout(closeTimer);
+        closeTimer = 0;
+      }
+    };
+    // 点空白关闭延后一拍：期间若发生双击/双触则以放大代替关闭
+    const scheduleClose = () => {
+      clearClose();
+      closeTimer = window.setTimeout(() => {
+        closeTimer = 0;
+        tap = null;
+        onClose();
+      }, DBL_TAP_MS);
+    };
     const dragFrom = (p: { x: number; y: number }, moved: boolean): Gesture => ({
       type: "drag",
       px: p.x,
@@ -236,8 +299,10 @@ export function MermaidStage({
     });
     const onDown = (e: PointerEvent) => {
       if (e.button) return;
+      clearClose();
       stage.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size >= 2) tap = null;
       if (pointers.size === 1) {
         gesture = {
           type: "drag",
@@ -270,7 +335,11 @@ export function MermaidStage({
       if (gesture.type === "drag" && pointers.size === 1) {
         const dx = e.clientX - gesture.px;
         const dy = e.clientY - gesture.py;
-        if (!gesture.moved && Math.hypot(dx, dy) > TAP_SLOP) gesture.moved = true;
+        if (!gesture.moved && Math.hypot(dx, dy) > TAP_SLOP) {
+          gesture.moved = true;
+          tap = null;
+          clearClose();
+        }
         if (gesture.moved) commit(clampView(viewRef.current.s, gesture.x + dx, gesture.y + dy));
       } else if (gesture.type === "pinch" && pointers.size >= 2) {
         const [a, b] = [...pointers.values()];
@@ -293,8 +362,30 @@ export function MermaidStage({
       if (pointers.size === 0) {
         gesture = null;
         setDragging(false);
-        // 点按空白（非拖动、非双指）关闭
-        if (g && g.type === "drag" && !g.moved && g.target === stage) onClose();
+        if (g && g.type === "drag" && !g.moved) {
+          const now = performance.now();
+          if (e.pointerType !== "mouse") {
+            // 触屏（touch-action:none 下浏览器不发 dblclick）：自行判定双触
+            if (tap && now - tap.t <= DBL_TAP_MS && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= DBL_TAP_DIST) {
+              tap = null;
+              clearClose();
+              lastTouchDblRef.current = now;
+              dblToggle(e.clientX, e.clientY);
+            } else {
+              tap = { t: now, x: e.clientX, y: e.clientY };
+              if (g.target === stage) scheduleClose();
+            }
+          } else if (g.target === stage) {
+            // 鼠标：点空白延后关闭；第二次快速抬手先撤销关闭，放大交给随后的 dblclick 事件
+            if (tap && now - tap.t <= DBL_TAP_MS && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= DBL_TAP_DIST) {
+              tap = null;
+              clearClose();
+            } else {
+              tap = { t: now, x: e.clientX, y: e.clientY };
+              scheduleClose();
+            }
+          }
+        }
       } else if (pointers.size === 1) {
         const [a] = [...pointers.values()];
         gesture = dragFrom(a, true);
@@ -303,6 +394,8 @@ export function MermaidStage({
     const onCancel = (e: PointerEvent) => {
       if (!pointers.delete(e.pointerId)) return;
       if (pointers.size === 0) {
+        clearClose();
+        tap = null;
         gesture = null;
         setDragging(false);
       } else if (pointers.size === 1) {
@@ -315,20 +408,22 @@ export function MermaidStage({
     stage.addEventListener("pointerup", onUp);
     stage.addEventListener("pointercancel", onCancel);
     return () => {
+      clearClose();
       stage.removeEventListener("pointerdown", onDown);
       stage.removeEventListener("pointermove", onMove);
       stage.removeEventListener("pointerup", onUp);
       stage.removeEventListener("pointercancel", onCancel);
     };
-  }, [clampView, commit, fitOf, geom, onClose]);
+  }, [clampView, commit, dblToggle, fitOf, geom, onClose]);
 
-  const onDoubleClick = useCallback(() => {
-    const { availW, availH } = geom();
-    const fit = fitOf(availW, availH);
-    // 双击在「适应窗口」与「可读/实际大小」之间切换
-    if (viewRef.current.s <= fit * 1.02) readable();
-    else fitWindow();
-  }, [fitOf, fitWindow, geom, readable]);
+  const onDoubleClick = useCallback(
+    (e: { clientX: number; clientY: number }) => {
+      // 触屏双触已由自定义检测处理，忽略随后浏览器可能补发的 dblclick
+      if (performance.now() - lastTouchDblRef.current < 420) return;
+      dblToggle(e.clientX, e.clientY);
+    },
+    [dblToggle],
+  );
 
   if (!host) return null;
   const percent = Math.round(view.s * 100);
