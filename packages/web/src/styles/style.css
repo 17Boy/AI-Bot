@@ -3575,8 +3575,8 @@ footer {
 .dgbBar {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px 4px 3px 11px;
+  gap: 6px;
+  padding: 2px 6px 2px 11px;
   border-top: 1px solid var(--line);
   background: var(--dg-canvas);
 }
@@ -3585,36 +3585,40 @@ footer {
   color: var(--muted);
   white-space: nowrap;
 }
+/* 图卡底栏（聊天与文档查看器统一）：去掉查看器全局 `.ib` 的圆底与模糊，
+   改用无底简洁图标按钮；热区 36×36（≥36px 易点）、间距 6px 防误触，悬停/按下保留桌面反馈 */
 .dgbBar .ib {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color 0.15s;
 }
-.dgbBar .ib svg {
-  width: 15px;
-  height: 15px;
+#viewer .dgbBar .ib {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-/* 窄屏（手机）图卡底栏：去掉查看器全局 `.ib` 的圆底与模糊，改用紧凑图标按钮；
-   热区仍 36×36（≥36px 易点）、间距 6px 防误触，桌面不变 */
-@media (max-width: 720px) {
-  #viewer .dgbBar .ib,
-  .dgbBar .ib {
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    background: transparent;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+.dgbBar .ib svg,
+#viewer .dgbBar .ib svg {
+  width: 17px;
+  height: 17px;
+  transition: transform 0.15s;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dgbBar .ib:hover,
+  #viewer .dgbBar .ib:hover {
+    background: #ffffff1f;
   }
-  #viewer .dgbBar .ib svg,
-  .dgbBar .ib svg {
-    width: 17px;
-    height: 17px;
-  }
-  .dgbBar {
-    gap: 6px;
-    padding: 2px 6px 2px 11px;
-  }
+}
+.dgbBar .ib:active svg,
+#viewer .dgbBar .ib:active svg {
+  transform: scale(0.94);
 }
 
 .dgbFallback {
