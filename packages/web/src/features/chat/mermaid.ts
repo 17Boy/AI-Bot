@@ -9,6 +9,10 @@ export interface DiagramViewBox {
   height: number;
 }
 
+/** 图表画布底色：不透明，与页面/气泡区分；随图一起缩放平移（画进 SVG 背景矩形） */
+export const DIAGRAM_CANVAS = { light: "#f6f9fd", dark: "#111823" } as const;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
 export interface DiagramRender {
   svg: string;
   viewBox: DiagramViewBox;
@@ -32,17 +36,23 @@ interface MermaidLike {
 
 let mermaidPromise: Promise<MermaidLike> | null = null;
 let idSeed = 0;
-/** 渲染串行队列：mermaid 同 id 并发 render 会互相清掉已插入的 SVG，必须逐个来 */
-let queue: Promise<unknown> = Promise.resolve();
+/**
+ * 渲染串行队列：mermaid 同 id 并发 render 会互相清掉已插入的 SVG，必须逐个来。
+ * 分优先级：用户主动打开（文档查看器 / 全屏）为 eager，聊天预览懒渲染为 lazy；
+ * lazy 在任一 eager 执行或等待时不启动，避免聊天滚进来的一堆图卡挡住刚打开的文档。
+ */
+let eagerChain: Promise<unknown> = Promise.resolve();
+let lazyChain: Promise<unknown> = Promise.resolve();
+let eagerPending = 0;
 const cache = new Map<string, DiagramRender>();
 
 /** 现代业务 B 的两套主题变量（浅/深）。只取交接配色里能直接作用到全局主题的部分。 */
-function themeVariables(dark: boolean): Record<string, string> {
+function themeVariables(dark: boolean): Record<string, unknown> {
   if (dark) {
     return {
       fontFamily: '"Segoe UI","Microsoft YaHei",system-ui,sans-serif',
       fontSize: "15px",
-      background: "transparent",
+      background: DIAGRAM_CANVAS.dark,
       darkMode: "true",
       primaryColor: "#243049",
       primaryBorderColor: "#5b8def",
@@ -102,13 +112,26 @@ function themeVariables(dark: boolean): Record<string, string> {
       pie3: "#c77a12",
       pie4: "#8b6de0",
       pie5: "#2aa8bd",
-      xyChart: "",
+      // xychart 自己画绘图区背景和坐标轴，取主题变量而非外层画布，否则深色下是一块白底
+      xyChart: {
+        backgroundColor: DIAGRAM_CANVAS.dark,
+        titleColor: "#eaf1ff",
+        xAxisLabelColor: "#c3d0e4",
+        xAxisTitleColor: "#c3d0e4",
+        xAxisTickColor: "#c3d0e4",
+        xAxisLineColor: "#5b6b85",
+        yAxisLabelColor: "#c3d0e4",
+        yAxisTitleColor: "#c3d0e4",
+        yAxisTickColor: "#c3d0e4",
+        yAxisLineColor: "#5b6b85",
+        plotColorPalette: "#5b8def,#2f9c82",
+      },
     };
   }
   return {
     fontFamily: '"Segoe UI","Microsoft YaHei",system-ui,sans-serif',
     fontSize: "15px",
-    background: "transparent",
+    background: DIAGRAM_CANVAS.light,
     darkMode: "false",
     primaryColor: "#eaf1ff",
     primaryBorderColor: "#2f6fd0",
@@ -168,7 +191,19 @@ function themeVariables(dark: boolean): Record<string, string> {
     pie3: "#c77a12",
     pie4: "#6d45c9",
     pie5: "#0e7c8c",
-    xyChart: "",
+    xyChart: {
+      backgroundColor: "#ffffff",
+      titleColor: "#12305f",
+      xAxisLabelColor: "#1f2937",
+      xAxisTitleColor: "#1f2937",
+      xAxisTickColor: "#1f2937",
+      xAxisLineColor: "#64748b",
+      yAxisLabelColor: "#1f2937",
+      yAxisTitleColor: "#1f2937",
+      yAxisTickColor: "#1f2937",
+      yAxisLineColor: "#64748b",
+      plotColorPalette: "#2f6fd0,#1c8f73",
+    },
   };
 }
 
@@ -262,27 +297,73 @@ function sanitizeSvg(raw: string): string {
   return new XMLSerializer().serializeToString(root);
 }
 
-function readViewBox(svg: string): DiagramViewBox {
+interface ViewBoxAll {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function parseViewBox(svg: string): ViewBoxAll {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   const root = doc.documentElement;
   const vb = root.getAttribute("viewBox");
   if (vb) {
     const nums = vb.trim().split(/[\s,]+/).map(Number);
     if (nums.length === 4 && nums.every((n) => Number.isFinite(n)) && nums[2] > 0 && nums[3] > 0) {
-      return { width: nums[2], height: nums[3] };
+      return { x: nums[0], y: nums[1], width: nums[2], height: nums[3] };
     }
   }
   const w = parseFloat(root.getAttribute("width") || "");
   const h = parseFloat(root.getAttribute("height") || "");
-  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) return { width: w, height: h };
-  return { width: 0, height: 0 };
+  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) return { x: 0, y: 0, width: w, height: h };
+  return { x: 0, y: 0, width: 0, height: 0 };
+}
+
+/**
+ * 画布底色矩形 + 个别图型的对比度覆盖：
+ * - 架构图分组虚线框写死 `#000`，深色底下几乎不可见；
+ * - 甘特图坐标轴刻度写死 `#000`，深色底下不可见；
+ * - 旅程图任务块/分区/连线用固定深色，深色底下与画布对比不足。
+ */
+function decorateSvg(svg: string, vb: ViewBoxAll, dark: boolean): string {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  const root = doc.documentElement;
+  const bg = doc.createElementNS(SVG_NS, "rect");
+  bg.setAttribute("x", String(vb.x));
+  bg.setAttribute("y", String(vb.y));
+  bg.setAttribute("width", String(vb.width));
+  bg.setAttribute("height", String(vb.height));
+  bg.setAttribute("fill", dark ? DIAGRAM_CANVAS.dark : DIAGRAM_CANVAS.light);
+  bg.setAttribute("data-dg-bg", "1");
+  root.insertBefore(bg, root.firstChild);
+
+  const css: string[] = [];
+  // 架构图：分组虚线框
+  css.push(`.node-bkg { stroke: ${dark ? "#8aa2c4" : "#64748b"} !important; }`);
+  if (dark) {
+    css.push(`.grid text { fill: #cbd5e1 !important; }`);
+    css.push(`.task { fill: #2f4f6f !important; }`);
+    css.push(`text.task { fill: #eaf2ff !important; }`);
+    css.push(`.journey-section { fill: rgba(255,255,255,0.08) !important; }`);
+    css.push(`text.journey-section { fill: #dbe4f0 !important; }`);
+    css.push(`.task-line { stroke: #7c8ea6 !important; }`);
+    css.push(`line[stroke="black"] { stroke: #7c8ea6 !important; }`);
+    css.push(`.face { stroke: #94a3b8 !important; }`);
+    css.push(`text.legend { fill: #cbd5e1 !important; }`);
+  }
+  const style = doc.createElementNS(SVG_NS, "style");
+  style.textContent = css.join("\n");
+  root.appendChild(style);
+  return new XMLSerializer().serializeToString(root);
 }
 
 /** 简单图直显、复杂图收紧：按渲染后的固有尺寸判断，避免靠源码行数猜 */
 function isCompact(vb: DiagramViewBox): boolean {
   if (vb.width <= 0 || vb.height <= 0) return false;
   const aspect = vb.height / vb.width;
-  return vb.height > 620 || vb.width * vb.height > 1_050_000 || aspect > 2.2;
+  // 宽超过 900 时在气泡宽度下必然缩小到读不清，收成紧凑缩略图（可读比例、起点裁显）
+  return vb.height > 620 || vb.width > 900 || vb.width * vb.height > 1_050_000 || aspect > 2.2;
 }
 
 function sourceLooksSupported(source: string): boolean {
@@ -304,7 +385,11 @@ export class DiagramError extends Error {
  * 渲染一份 Mermaid 原文。串行执行，相同「主题 + 原文」命中缓存；调用方应按 memo 结果判断是否过期。
  * 抛 DiagramError 时上层回退源码。
  */
-export async function renderMermaid(source: string, dark: boolean): Promise<DiagramRender> {
+export async function renderMermaid(
+  source: string,
+  dark: boolean,
+  opts: { eager?: boolean } = {},
+): Promise<DiagramRender> {
   const text = source.replace(/\r\n/g, "\n");
   if (!text.trim()) throw new DiagramError("unsupported");
   if (text.length > MERMAID_MAX_SOURCE_CHARS) throw new DiagramError("oversize");
@@ -314,6 +399,9 @@ export async function renderMermaid(source: string, dark: boolean): Promise<Diag
   if (hit) return hit;
 
   const run = async (): Promise<DiagramRender> => {
+    // 排队期间同源可能已被前一个任务渲染完，直接复用
+    const ready = cache.get(key);
+    if (ready) return ready;
     const mermaid = await getMermaid(dark);
     const id = `sb-mdg-${++idSeed}`;
     let raw: string;
@@ -326,9 +414,11 @@ export async function renderMermaid(source: string, dark: boolean): Promise<Diag
       document.getElementById(id)?.remove();
       throw new DiagramError("render");
     }
-    const svg = sanitizeSvg(raw);
-    const viewBox = readViewBox(svg);
-    if (viewBox.width <= 0 || viewBox.height <= 0) throw new DiagramError("unsafe");
+    const clean = sanitizeSvg(raw);
+    const full = parseViewBox(clean);
+    if (full.width <= 0 || full.height <= 0) throw new DiagramError("unsafe");
+    const svg = decorateSvg(clean, full, dark);
+    const viewBox: DiagramViewBox = { width: full.width, height: full.height };
     const out: DiagramRender = { svg, viewBox, compact: isCompact(viewBox) };
     cache.set(key, out);
     if (cache.size > CACHE_MAX) {
@@ -338,9 +428,29 @@ export async function renderMermaid(source: string, dark: boolean): Promise<Diag
     return out;
   };
 
-  const task = queue.then(run, run);
+  if (opts.eager) {
+    eagerPending += 1;
+    const task = eagerChain.then(run, run);
+    eagerChain = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task.finally(() => {
+      eagerPending -= 1;
+    });
+  }
+  const lazyRun = async (): Promise<DiagramRender> => {
+    // 等用户触发的渲染先做完（最多保持一段让出，避免无限等待）
+    let idle = 0;
+    while (eagerPending > 0 && idle < 200) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      idle += 1;
+    }
+    return run();
+  };
+  const task = lazyChain.then(lazyRun, lazyRun);
   // 队列链吞掉失败，避免一次失败让后续全部拒绝
-  queue = task.then(
+  lazyChain = task.then(
     () => undefined,
     () => undefined,
   );
@@ -369,7 +479,7 @@ export async function svgToPngBlob(svg: string, vb: DiagramViewBox, dark: boolea
     canvas.height = Math.min(MERMAID_EXPORT_MAX_PX, h);
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("no-canvas");
-    ctx.fillStyle = dark ? "#1b202a" : "#fdfdff";
+    ctx.fillStyle = dark ? DIAGRAM_CANVAS.dark : DIAGRAM_CANVAS.light;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));

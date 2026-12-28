@@ -3529,6 +3529,8 @@ footer {
 .archivedBar { display:flex; align-items:center; gap:12px; padding:12px 16px; border-top:1px solid var(--line, rgba(255,255,255,.08)); color:var(--muted); }
 
 /* ===== Mermaid 图表卡片与全屏查看层 ===== */
+:root { --dg-canvas: #111823; }
+:root.light { --dg-canvas: #f6f9fd; }
 .dgb {
   margin: 2px 0 8px;
   max-width: 100%;
@@ -3537,42 +3539,33 @@ footer {
   border: 1px solid var(--stroke);
   border-radius: 12px;
   overflow: hidden;
-  background: var(--card);
+  background: var(--dg-canvas);
   max-width: 100%;
+  box-shadow: 0 0 0 1px #00000026;
+}
+:root.light .dgbCard {
+  box-shadow: 0 0 0 1px #0000000f, 0 1px 2px #00000014;
 }
 .dgbOpen {
   display: block;
   width: 100%;
-  background: var(--card);
+  background: var(--dg-canvas);
   cursor: zoom-in;
   padding: 0;
-}
-.dgbCard.direct .dgbOpen {
-  padding: 8px;
+  overflow: hidden;
+  max-width: 100%;
 }
 .dgbImg {
   display: block;
-  width: 100%;
-  height: auto;
-  max-height: 520px;
-  object-fit: contain;
-  margin: 0 auto;
-}
-.dgbCard.compact .dgbOpen {
-  display: block;
-  padding: 0;
-  min-height: 0;
-  height: 228px;
-  overflow: hidden;
-}
-/* 长图缩略：按起始边对齐、只露顶部，不能把整图缩成读不清的一条 */
-.dgbCard.compact .dgbImg {
   width: auto;
-  max-width: 100%;
   height: auto;
+  max-width: none;
   max-height: none;
-  object-fit: fill;
   margin: 0;
+}
+/* 紧凑缩略：固定高度、按起始边裁显（宽度由内联样式按可读比例给） */
+.dgbCard.compact .dgbOpen {
+  height: 228px;
 }
 .dgbBar {
   display: flex;
@@ -3580,7 +3573,7 @@ footer {
   gap: 2px;
   padding: 3px 4px 3px 11px;
   border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--card) 92%, transparent);
+  background: var(--dg-canvas);
 }
 .dgbKind {
   font-size: 12px;
@@ -3639,11 +3632,12 @@ footer {
 :root.light .dgbRaw {
   background: #00000008 !important;
 }
+/* 全屏层：不透明底，不透出聊天内容 */
 .dgViewer {
   position: fixed;
   inset: 0;
   z-index: 100000;
-  background: #0b0b0df2;
+  background: #0b0d12;
   color: #fff;
   display: flex;
   align-items: center;
@@ -3659,8 +3653,7 @@ footer {
   gap: 10px;
   padding: 0 16px;
   border-bottom: 1px solid #ffffff14;
-  background: #0b0b0dd9;
-  backdrop-filter: blur(12px);
+  background: #0b0d12;
 }
 .dgViewerName {
   font-size: 13px;
@@ -3673,6 +3666,8 @@ footer {
   font-size: 12px;
   color: #ffffffb3;
   font-variant-numeric: tabular-nums;
+  min-width: 44px;
+  text-align: right;
 }
 .dgViewer .ib {
   width: 34px;
@@ -3682,24 +3677,33 @@ footer {
   color: #fff;
   flex: none;
 }
+.dgOne {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 .dgStage {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 64px 40px;
+  padding: 64px 24px 72px;
   box-sizing: border-box;
   overflow: hidden;
   touch-action: none;
   cursor: grab;
+  overscroll-behavior: contain;
 }
 .dgStage.dragging {
   cursor: grabbing;
 }
+/* 缩放靠改布局尺寸（SVG 重新栅格化，矢量清晰），位移只做 translate */
 .dgStage img {
-  max-width: 100%;
-  max-height: 100%;
+  display: block;
+  flex: none;
+  max-width: none;
+  max-height: none;
   will-change: transform;
   user-select: none;
   -webkit-user-select: none;
@@ -3713,14 +3717,17 @@ footer {
   justify-content: center;
   gap: 8px;
   padding: 14px;
-  background: linear-gradient(transparent, #0b0b0dcc);
+  background: #0b0d12d9;
+}
+.dgToolbar .ib[aria-pressed="true"] {
+  background: #ffffff3d;
 }
 @media (max-width: 720px) {
   .dgbCard.compact .dgbOpen {
     height: 200px;
   }
   .dgStage {
-    padding: 60px 16px 72px;
+    padding: 58px 8px 72px;
   }
   .dgViewerHead {
     height: 52px;
