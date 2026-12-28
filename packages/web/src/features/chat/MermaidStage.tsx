@@ -268,11 +268,11 @@ export function MermaidStage({
   }, [fitWindow, oneToOne, onClose, zoomAt]);
 
   /**
-   * 画布外空白关闭：立即执行；只拦截随后「落在同一落点」的 click/mouse 补发事件（触屏 click、双击第二击），
+   * 画布外空白关闭：立即执行；只拦截随后「落在同一落点」的 pointer/mouse/click 补发事件（触屏 click、双击第二击的 pointerdown/up 等），
    * 避免点穿到背后的聊天/文件；其它位置的点击（例如立刻去点另一个图卡）不受影响。
    */
   const closeFromStage = useCallback((px: number, py: number) => {
-    const types = ["click", "dblclick", "mousedown", "mouseup"];
+    const types = ["pointerdown", "pointerup", "click", "dblclick", "mousedown", "mouseup"];
     const block = (ev: Event) => {
       const m = ev as MouseEvent;
       // 触屏「触摸调整」会把合成 click 吸附到最近可点元素（实测落点可偏移约 8px），容差放宽到 36px
