@@ -3468,6 +3468,26 @@ footer {
   width: 18px;
   height: 18px;
 }
+/* 文件/文档卡片上的待办图标可点：直点移出该条待办，热区扩大但不占额外宽度（伸入行内 11px 间隙） */
+.todoMark.todoMarkBtn {
+  pointer-events: auto;
+  padding: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.row.file .todoMark.todoMarkBtn {
+  width: 26px;
+  height: 26px;
+  margin: -4px -4px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .todoMark.todoMarkBtn:hover {
+    background: var(--hover);
+  }
+}
+.todoMark.todoMarkBtn:active {
+  opacity: 0.6;
+}
 .gallery .todoMark {
   position: absolute;
   top: 5px;

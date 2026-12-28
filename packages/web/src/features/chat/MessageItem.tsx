@@ -585,7 +585,7 @@ function MessageAttachments({
               <Icon name="play" />
               <span className="grow">{att.name}</span>
             </button>
-            <TodoMark source={fileSrc(att)} />
+            <TodoMark source={fileSrc(att)} removable />
             {onReplyFile && (
               <button
                 type="button"
@@ -629,7 +629,7 @@ function MessageAttachments({
               <Icon name="file-text" />
               <span className="grow">{att.name}</span>
             </button>
-            <TodoMark source={fileSrc(att)} />
+            <TodoMark source={fileSrc(att)} removable />
             {onReplyFile && (
               <button
                 type="button"
@@ -666,7 +666,7 @@ function MessageAttachments({
               <Icon name="file-text" />
               <span className="grow">{att.name}</span>
             </button>
-            <TodoMark source={fileSrc(att)} />
+            <TodoMark source={fileSrc(att)} removable />
             {onReplyFile && (
               <button
                 type="button"
@@ -703,7 +703,7 @@ function MessageAttachments({
               <Icon name="file-text" />
               <span className="grow">{att.name}</span>
             </a>
-            <TodoMark source={fileSrc(att)} />
+            <TodoMark source={fileSrc(att)} removable />
             {onReplyFile && (
               <button
                 type="button"

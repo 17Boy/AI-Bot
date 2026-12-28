@@ -57,7 +57,7 @@ export function DocumentRow({
         <Icon name="file-text" />
         <span className="grow">{item.name}</span>
       </button>
-      {source && <TodoMark source={source} />}
+      {source && <TodoMark source={source} removable />}
       {onReply && (
         <button
           type="button"
