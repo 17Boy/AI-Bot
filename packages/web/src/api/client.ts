@@ -164,6 +164,14 @@ export async function archiveBot(server: ServerRef, botId: string): Promise<BotS
   return apiFetch<BotSummary>(server, `/api/bots/${botId}/archive`, { method: "POST" });
 }
 
+/** 同服务内手动排序：把 botId 插到 beforeId 之前（null 移到末尾），返回重排后的全部摘要 */
+export async function moveBot(server: ServerRef, botId: string, beforeId: string | null): Promise<BotSummary[]> {
+  return apiFetch<BotSummary[]>(server, Routes.botMove(botId), {
+    method: "POST",
+    json: { beforeId },
+  });
+}
+
 export async function restoreBot(server: ServerRef, botId: string): Promise<BotSummary> {
   return apiFetch<BotSummary>(server, `/api/bots/${botId}/restore`, { method: "POST" });
 }

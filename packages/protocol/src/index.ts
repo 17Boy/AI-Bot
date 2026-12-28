@@ -353,6 +353,11 @@ export interface UpdateBotProfileRequest {
   shape?: Shape;
 }
 
+/** 同服务内手动排序：把 Bot 插到 beforeId 之前；beforeId 为 null 表示移到末尾 */
+export interface MoveBotRequest {
+  beforeId: string | null;
+}
+
 export type MessageRole = "user" | "bot" | "system";
 export type MessageKind = "message" | "question" | "answer";
 
@@ -754,6 +759,8 @@ export type WatchEvent =
   | { seq: number; type: "bot.created"; bot: BotSummary }
   | { seq: number; type: "bot.updated"; bot: BotSummary }
   | { seq: number; type: "bot.deleted"; botId: string }
+  /** 同服务 Bot 列表手动排序变更：order 为该服务全部 Bot id（含已归档）的新顺序 */
+  | { seq: number; type: "bots.reordered"; order: string[] }
   | { seq: number; type: "bot.status"; botId: string; status: BotStatus; workers: number }
   | { seq: number; type: "message.append"; botId: string; message: MessageView }
   | { seq: number; type: "message.delta"; botId: string; messageId: string; delta: string }
@@ -779,6 +786,7 @@ export const Routes = {
   health: "/api/health",
   bots: "/api/bots",
   bot: (botId: string) => `/api/bots/${botId}`,
+  botMove: (botId: string) => `/api/bots/${botId}/move`,
   definition: (botId: string, key: "rules") => `/api/bots/${botId}/definition/${key}`,
   memory: (botId: string) => `/api/bots/${botId}/memory`,
   skills: (botId: string) => `/api/bots/${botId}/skills`,

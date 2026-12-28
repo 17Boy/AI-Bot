@@ -26,6 +26,8 @@ const EVENT_CHECKS: Record<WatchEvent["type"], (e: Record<string, unknown>) => b
   "bot.created": (e) => isObject(e.bot) && isString(e.bot.id),
   "bot.updated": (e) => isObject(e.bot) && isString(e.bot.id),
   "bot.deleted": (e) => isString(e.botId),
+  "bots.reordered": (e) =>
+    Array.isArray(e.order) && e.order.every((id) => typeof id === "string"),
   "bot.status": (e) =>
     isString(e.botId) &&
     BOT_STATUSES.includes(e.status as BotStatus) &&

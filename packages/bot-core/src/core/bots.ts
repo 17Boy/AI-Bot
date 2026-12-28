@@ -4,9 +4,19 @@ import type { BotSummary, CreateBotRequest, UpdateBotProfileRequest } from "@sbo
 import { defaultBot, initBotFiles, SHAPES, writeBotJson, type StoredBot } from "../botData.ts";
 import { badRequest, conflict, errMessage, logJson, newId } from "../util.ts";
 import { decodeBotArchive } from "./archive.ts";
+import { BotOrderStore } from "../botOrder.ts";
 import type { Core } from "./types.ts";
 
 export function createBots(core: Core) {
+  const order = new BotOrderStore(core.dataDir);
+  /** 全部 Bot（含归档）按创建时间的默认顺序 */
+  const defaultOrderedBots = (): StoredBot[] =>
+    core
+      .allBotIds()
+      .map((id) => core.readBotOrNull(id))
+      .filter((bot): bot is StoredBot => !!bot)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
   /** 新建 Bot 目录初始化后的共同收尾：写定义、打开运行时、算指纹、广播 */
   const openNewBot = async (botId: string, dir: string, bot: StoredBot): Promise<BotSummary> => {
     writeBotJson(dir, bot);
@@ -27,11 +37,41 @@ export function createBots(core: Core) {
 
   return {
     listBots(includeArchived = false): BotSummary[] {
-      return core.allBotIds()
-        .map((id) => core.readBotOrNull(id))
-        .filter((bot): bot is StoredBot => !!bot && (includeArchived || !bot.archivedAt))
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      return order
+        .sort(defaultOrderedBots())
+        .filter((bot) => includeArchived || !bot.archivedAt)
         .map((bot) => core.summaryOf(bot));
+    },
+
+    /**
+     * 同服务内手动排序：把 botId 插到 beforeId 之前（null 表示移到末尾）。
+     * 只处理本数据目录的 Bot；已归档的 Bot 保留原位置不动，恢复后回到原处。
+     */
+    async moveBot(botId: string, beforeId: string | null): Promise<BotSummary[]> {
+      return core.withDefsLock(async () => {
+        const bot = core.readBot(botId);
+        if (bot.archivedAt) throw conflict("Bot 已归档，不能调整顺序", "bot_archived");
+        if (beforeId !== null && beforeId !== botId) {
+          const target = core.readBot(beforeId);
+          if (target.archivedAt) throw badRequest("目标 Bot 已归档，不能作为插入位置", "target_archived");
+        }
+        const current = order.sort(defaultOrderedBots()).map((item) => item.id);
+        // 插到自己前面等于不动
+        if (beforeId === botId) return core.listBots(true);
+        const next = current.filter((id) => id !== botId);
+        if (beforeId === null) next.push(botId);
+        else {
+          const index = next.indexOf(beforeId);
+          if (index < 0) throw badRequest("插入位置不在当前 Bot 列表中", "target_not_found");
+          next.splice(index, 0, botId);
+        }
+        if (next.join("\n") !== current.join("\n")) {
+          order.save(next);
+          core.bus.emit({ type: "bots.reordered", order: next });
+          logJson("info", "core.bots.reordered", { botId, beforeId });
+        }
+        return core.listBots(true);
+      });
     },
 
     getBot(botId: string): BotSummary {

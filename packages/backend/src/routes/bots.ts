@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type {
   CreateBotRequest,
+  MoveBotRequest,
   ThinkingLevel,
   UpdateBotProfileRequest,
   UsageRange,
@@ -54,6 +55,7 @@ const UPDATE_PROFILE_BODY = objectBody({
   color: { type: "string" },
   shape: { type: "string" },
 });
+const MOVE_BOT_BODY = objectBody({ beforeId: { type: ["string", "null"] } });
 
 
 export function registerBotRoutes(app: FastifyInstance, service: SbotService): void {
@@ -81,6 +83,20 @@ export function registerBotRoutes(app: FastifyInstance, service: SbotService): v
 
   app.post<{ Params: BotParams }>("/api/bots/:botId/archive", async (req) => service.archiveBot(req.params.botId));
   app.post<{ Params: BotParams }>("/api/bots/:botId/restore", async (req) => service.restoreBot(req.params.botId));
+
+  // 同服务内手动排序：把 botId 插到 beforeId 之前，beforeId=null 移到末尾；只作用于本后端的 Bot
+  app.post<{ Params: BotParams; Body: MoveBotRequest }>(
+    "/api/bots/:botId/move",
+    { schema: { body: MOVE_BOT_BODY } },
+    async (req) => {
+      const body = requireObject(req.body, "请求体");
+      if (!("beforeId" in body)) throw badRequest("缺少 beforeId（移到末尾传 null）");
+      if (body.beforeId !== null && (typeof body.beforeId !== "string" || body.beforeId === "")) {
+        throw badRequest("beforeId 必须是 Bot id 或 null");
+      }
+      return service.moveBot(req.params.botId, body.beforeId);
+    },
+  );
 
   app.post<{ Body: CreateBotRequest }>(
     "/api/bots",

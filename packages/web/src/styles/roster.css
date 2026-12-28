@@ -1,0 +1,52 @@
+/* 侧栏 Bot 列表同服务拖拽排序：桌面按住拖动 / 触屏长按抬起后拖动；插入位置用落点线标出 */
+#sidebar .serverGroup {
+  /* 拖动位移按行相对本服务分组计算（useRosterDrag 用 offsetTop） */
+  position: relative;
+}
+#roster .row {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#roster button.row {
+  /* 已抬起的长按由脚本阻止滚动；长按成立前保持原生纵向滚动 */
+  touch-action: pan-y;
+}
+@media (hover: hover) and (pointer: fine) {
+  #roster button.row:not(.archivedRow) {
+    cursor: grab;
+  }
+}
+/* 触屏长按抬起（尚未拖动）：抬起反馈，松手不移动仍弹原长按菜单 */
+#roster .row.rowLifted {
+  position: relative;
+  z-index: 5;
+  background: var(--side);
+  border-radius: 9px;
+  box-shadow: 0 10px 24px #00000066, 0 0 0 1px var(--line);
+}
+/* 拖动中原位置留作淡占位，跟手的浮起行是 .rosterGhost */
+#roster .row.rowDragging {
+  opacity: 0.32;
+  pointer-events: none;
+  background: transparent;
+  box-shadow: none;
+}
+#roster .rosterGhost {
+  position: fixed;
+  z-index: 55;
+  margin: 0;
+  pointer-events: none;
+  background: var(--side);
+  border-radius: 9px;
+  box-shadow: 0 14px 32px #00000080, 0 0 0 1px var(--line);
+  transition: none !important;
+}
+.rosterDropLine {
+  position: fixed;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  z-index: 60;
+  pointer-events: none;
+}

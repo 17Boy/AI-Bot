@@ -228,6 +228,8 @@ export interface AppState {
   deleteBot: (botId: string) => Promise<void>;
   archiveBot: (botId: string) => Promise<void>;
   restoreBot: (botId: string) => Promise<void>;
+  /** 同服务内手动排序：把 botId 插到 beforeId 之前（null 为末尾） */
+  moveBot: (serverId: string, botId: string, beforeId: string | null) => Promise<void>;
 
   // definitions
   saveDefinition: (key: "rules", value: string) => Promise<void>;

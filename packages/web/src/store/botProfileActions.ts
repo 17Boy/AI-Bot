@@ -2,7 +2,7 @@ import type { BotSummary, ThinkingLevel } from "../types";
 import type { ProfileFields } from "./types";
 import type { BotEnv } from "./botContext";
 import { findBot, findServer, locateBot, mergeSummary, newBot, serverRef } from "./helpers";
-import { removeBotFromServer } from "./serverState";
+import { applyBotOrder, removeBotFromServer } from "./serverState";
 import * as api from "../api/client";
 import { uid } from "../lib/utils";
 
@@ -77,6 +77,39 @@ export function createBotProfileActions(env: BotEnv) {
           if (bot) mergeSummary(bot, summary);
         });
       } catch (error) {
+        fail(error);
+      }
+    },
+
+    /** 同服务内手动排序：先本地乐观重排，松开后写后端；失败回滚并提示 */
+    moveBot: async (serverId: string, botId: string, beforeId: string | null) => {
+      const server = findServer(get(), serverId);
+      if (!server) return;
+      const previous = server.bots.map((bot) => bot.id);
+      set((s) => {
+        const srv = findServer(s, serverId);
+        if (!srv) return;
+        const moving = srv.bots.find((bot) => bot.id === botId);
+        if (!moving || moving.archivedAt) return;
+        const rest = srv.bots.filter((bot) => bot.id !== botId);
+        const index = beforeId === null ? -1 : rest.findIndex((bot) => bot.id === beforeId);
+        if (index < 0) rest.push(moving);
+        else rest.splice(index, 0, moving);
+        srv.bots = rest;
+      });
+      try {
+        const summaries = await api.moveBot(serverRef(server), botId, beforeId);
+        set((s) => {
+          const srv = findServer(s, serverId);
+          if (!srv) return;
+          applyBotOrder(srv, summaries.map((bot) => bot.id));
+        });
+      } catch (error) {
+        set((s) => {
+          const srv = findServer(s, serverId);
+          if (!srv) return;
+          applyBotOrder(srv, previous);
+        });
         fail(error);
       }
     },

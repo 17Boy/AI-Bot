@@ -11,7 +11,7 @@ import {
   updateLastMessage,
   upsertMessage,
 } from "./helpers";
-import { removeBotFromServer } from "./serverState";
+import { applyBotOrder, removeBotFromServer } from "./serverState";
 import { notifyBotMessage } from "../lib/notify";
 
 interface EventCtx {
@@ -51,6 +51,9 @@ const EVENT_APPLIERS: {
   },
   "bot.deleted": ({ srv }, event) => {
     removeBotFromServer(srv, event.botId);
+  },
+  "bots.reordered": ({ srv }, event) => {
+    applyBotOrder(srv, event.order);
   },
   "bot.status": ({ srv }, event) => {
     const bot = findInServer(srv, event.botId);

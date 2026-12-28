@@ -4,6 +4,7 @@ import { formatTime, plainText } from "../../lib/utils";
 import { Avatar } from "../../components/Avatar";
 import { Icon } from "../../components/Icon";
 import { UpdateIndicator } from "../../components/UpdateIndicator";
+import { useRosterDrag, type RosterRowBindings } from "./useRosterDrag";
 
 export function Sidebar() {
   const servers = useAppStore((s) => s.servers);
@@ -14,6 +15,7 @@ export function Sidebar() {
   const toggleGroup = useAppStore((s) => s.toggleGroup);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const selectBot = useAppStore((s) => s.selectBot);
+  const moveBot = useAppStore((s) => s.moveBot);
   const openModal = useAppStore((s) => s.openModal);
   const openContextMenu = useAppStore((s) => s.openContextMenu);
   const openSettings = useAppStore((s) => s.openSettings);
@@ -28,6 +30,43 @@ export function Sidebar() {
     longPressed.current = true;
     setTimeout(() => (longPressed.current = false), 700);
     openContextMenu(botId, x, y);
+  };
+
+  // 搜索过滤时列表只显示子集，禁用拖动排序（避免“插到看不见的 Bot 前后”歧义），保留原有长按菜单
+  const drag = useRosterDrag({
+    enabled: !q,
+    onSelect: selectBot,
+    onMenu: openBotMenu,
+    onReorder: (serverId, botId, beforeId) => {
+      void moveBot(serverId, botId, beforeId);
+    },
+  });
+
+  /** 未参与拖动的行（已归档、搜索过滤中）：沿用原有右键 / 长按菜单与点击 */
+  const menuHandlers = (b: { id: string }): RosterRowBindings => ({
+    onClick: () => {
+      if (longPressed.current) {
+        longPressed.current = false;
+        return;
+      }
+      selectBot(b.id);
+    },
+    onContextMenu: (e) => {
+      e.preventDefault();
+      openBotMenu(b.id, e.clientX, e.clientY);
+    },
+    onPointerDown: () => {},
+    onTouchStart: (e) => {
+      const touch = e.touches[0];
+      pressTimer.current = setTimeout(
+        () => openBotMenu(b.id, touch.clientX, touch.clientY),
+        500,
+      );
+    },
+  });
+
+  const clearPressTimer = () => {
+    if (pressTimer.current) clearTimeout(pressTimer.current);
   };
 
   return (
@@ -108,45 +147,23 @@ export function Sidebar() {
                     const preview = b.draft
                       ? "草稿：" + plainText(b.draft)
                       : plainText(m?.text || "") || b.role || "暂无消息";
+                    const handlers = q ? menuHandlers(b) : drag.bind(s.id, b.id);
                     return (
                       <button
                         key={b.id}
+                        data-bot-id={b.id}
                         className={`row${
                           s.id === currentServerId && b.id === s.active
                             ? " selected"
                             : ""
                         }${b.unread ? " unread" : ""}`}
-                        onClick={() => {
-                          if (longPressed.current) {
-                            longPressed.current = false;
-                            return;
-                          }
-                          selectBot(b.id);
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          openBotMenu(b.id, e.clientX, e.clientY);
-                        }}
-                        onTouchStart={(e) => {
-                          const touch = e.touches[0];
-                          pressTimer.current = setTimeout(
-                            () =>
-                              openBotMenu(b.id, touch.clientX, touch.clientY),
-                            500,
-                          );
-                        }}
-                        onTouchEnd={() => {
-                          if (pressTimer.current)
-                            clearTimeout(pressTimer.current);
-                        }}
-                        onTouchMove={() => {
-                          if (pressTimer.current)
-                            clearTimeout(pressTimer.current);
-                        }}
-                        onTouchCancel={() => {
-                          if (pressTimer.current)
-                            clearTimeout(pressTimer.current);
-                        }}
+                        onClick={handlers.onClick}
+                        onContextMenu={handlers.onContextMenu}
+                        onPointerDown={handlers.onPointerDown}
+                        onTouchStart={handlers.onTouchStart}
+                        onTouchEnd={clearPressTimer}
+                        onTouchMove={clearPressTimer}
+                        onTouchCancel={clearPressTimer}
                       >
                         <Avatar bot={b} status={b.status} />
                         <span className="grow">
@@ -176,43 +193,28 @@ export function Sidebar() {
                       <span>已归档</span>
                       <small>{archived.length}</small>
                     </button>
-                    {archivedOpen[s.id] && archived.map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        className={`row archivedRow${s.id === currentServerId && b.id === s.active ? " selected" : ""}`}
-                        onClick={() => {
-                          if (longPressed.current) {
-                            longPressed.current = false;
-                            return;
-                          }
-                          selectBot(b.id);
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          openBotMenu(b.id, e.clientX, e.clientY);
-                        }}
-                        onTouchStart={(e) => {
-                          const touch = e.touches[0];
-                          pressTimer.current = setTimeout(() => openBotMenu(b.id, touch.clientX, touch.clientY), 500);
-                        }}
-                        onTouchEnd={() => {
-                          if (pressTimer.current) clearTimeout(pressTimer.current);
-                        }}
-                        onTouchMove={() => {
-                          if (pressTimer.current) clearTimeout(pressTimer.current);
-                        }}
-                        onTouchCancel={() => {
-                          if (pressTimer.current) clearTimeout(pressTimer.current);
-                        }}
-                      >
-                        <Avatar bot={b} status={b.status} />
-                        <span className="grow">
-                          <span className="line"><span className="grow">{b.name}</span></span>
-                          <span className="sub"><small>{b.role || "已归档"}{b.inheritPending ? " · 有继承更新" : ""}</small></span>
-                        </span>
-                      </button>
-                    ))}
+                    {archivedOpen[s.id] && archived.map((b) => {
+                      const handlers = menuHandlers(b);
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className={`row archivedRow${s.id === currentServerId && b.id === s.active ? " selected" : ""}`}
+                          onClick={handlers.onClick}
+                          onContextMenu={handlers.onContextMenu}
+                          onTouchStart={handlers.onTouchStart}
+                          onTouchEnd={clearPressTimer}
+                          onTouchMove={clearPressTimer}
+                          onTouchCancel={clearPressTimer}
+                        >
+                          <Avatar bot={b} status={b.status} />
+                          <span className="grow">
+                            <span className="line"><span className="grow">{b.name}</span></span>
+                            <span className="sub"><small>{b.role || "已归档"}{b.inheritPending ? " · 有继承更新" : ""}</small></span>
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -227,6 +229,16 @@ export function Sidebar() {
           ),
         ) && <div className="empty">没有匹配的 Bot</div>}
       </nav>
+      {drag.dropLine && (
+        <div
+          className="rosterDropLine"
+          style={{
+            top: drag.dropLine.top,
+            left: drag.dropLine.left,
+            width: drag.dropLine.width,
+          }}
+        />
+      )}
       <UpdateIndicator />
       <button className="row account" title="设置" onClick={openSettings}>
         <span className="grow">设置</span>

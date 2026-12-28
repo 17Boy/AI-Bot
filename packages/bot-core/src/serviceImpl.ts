@@ -113,6 +113,10 @@ export class BotCoreService implements SbotService, CoreHost, TaskHost {
     return this.core.listBots(includeArchived);
   }
 
+  moveBot(botId: string, beforeId: string | null): Promise<BotSummary[]> {
+    return this.core.moveBot(botId, beforeId);
+  }
+
   archiveBot(botId: string): Promise<BotSummary> {
     return this.core.archiveBot(botId);
   }

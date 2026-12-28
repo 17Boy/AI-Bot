@@ -86,6 +86,8 @@ export interface SbotService {
   }>;
   // ---- Bot ----
   listBots(includeArchived?: boolean): BotSummary[];
+  /** 同服务内手动排序：把 botId 插到 beforeId 之前（null 为末尾），返回重排后的全部摘要 */
+  moveBot(botId: string, beforeId: string | null): Promise<BotSummary[]>;
   getBot(botId: string): BotSummary;
   /** 空闲时归档：保留定义、关系与历史，停止运行时、协作和定时 */
   archiveBot(botId: string): Promise<BotSummary>;

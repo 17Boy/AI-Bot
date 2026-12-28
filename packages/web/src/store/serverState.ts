@@ -45,6 +45,20 @@ export function validActiveBot(bots: Pick<Bot, "id" | "archivedAt">[], preferred
   return bots.find((bot) => !bot.archivedAt)?.id || "";
 }
 
+/** 按后端下发的 id 顺序重排服务器内的 Bot；不在 order 里的（刚创建的）排在末尾并保持原有相对顺序 */
+export function applyBotOrder(server: Server, order: string[]): void {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  server.bots = server.bots
+    .map((bot, index) => ({ bot, index, rank: rank.get(bot.id) }))
+    .sort((a, b) => {
+      if (a.rank !== undefined && b.rank !== undefined) return a.rank - b.rank;
+      if (a.rank !== undefined) return -1;
+      if (b.rank !== undefined) return 1;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.bot);
+}
+
 /** 从服务器移除 Bot 并维护 active 不变量（本地删除与 watch 事件共用）；返回移除后的 active */
 export function removeBotFromServer(server: Server, botId: string): string {
   const index = server.bots.findIndex((bot) => bot.id === botId);

@@ -206,6 +206,8 @@ export interface Core {
   sendBotMessage(fromBotId: string, toBotId: string, message: string, requestId?: string): Promise<void>;
   sendFilesToUser(botId: string, input: { paths: string[]; text?: string }): Promise<Attachment[]>;
   listBots(includeArchived?: boolean): BotSummary[];
+  /** 同服务内手动排序：把 botId 插到 beforeId 之前（null 为末尾），返回重排后的全部摘要 */
+  moveBot(botId: string, beforeId: string | null): Promise<BotSummary[]>;
   getBot(botId: string): BotSummary;
   validateBotBase(input: { name?: string; color?: string; shape?: string }): void;
   copySelectedDefinition(
