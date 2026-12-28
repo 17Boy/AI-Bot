@@ -61,7 +61,7 @@ function sendFilesTool(host: CoreHost, botId: string): ToolRegistration {
   return defineTool({
     name: "send_files",
     description:
-      "把 Bot 目录内的文件作为附件发给用户（支持多个文件，图片自动以图集展示）。paths 用相对 Bot 目录的路径（如 files/report.pdf）或 Bot 目录内的绝对路径。text 为随附件一起发出的说明。",
+      "把 Bot 目录内的文件作为附件发给用户：图片、视频、文档、.mmd 等图表源码等文件都走这里，一次可发多个，多张图片自动以图集展示；展示效果（界面、流程、渲染结果等）可发截图或录屏。paths 用相对 Bot 目录的路径（如 files/report.pdf）或 Bot 目录内的绝对路径；text 为随附件一起发出的说明。",
     parameters: obj({ paths: arr(str()), text: opt(str()) }),
     execute: async (args) => {
       try {
