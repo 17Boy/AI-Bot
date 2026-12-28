@@ -184,7 +184,6 @@ function AttachmentTray({
               <span className="attachmentOpen" title={dir.path}>
                 <Icon name="folder" />
                 <span className="attachmentName">{dir.name}</span>
-                <small className="attachmentSize">目录（仅引用路径，不复制）</small>
               </span>
               <button
                 type="button"
