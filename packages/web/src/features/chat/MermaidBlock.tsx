@@ -169,7 +169,9 @@ export function MermaidBlock({
   const fallback = (
     <div className="dgbFallback">
       <div className="dgbFallbackHead">
-        <span className="grow">{phase === "rendering" ? "图表渲染中" : fallbackNote(errorKind)}</span>
+        <span className="grow">
+          {phase === "rendering" ? "图表渲染中" : phase === "error" ? fallbackNote(errorKind) : "图表源码"}
+        </span>
         {phase === "error" && (
           <button type="button" className="ib" title="复制源码" aria-label="复制源码" onClick={copySource}>
             <Icon name="copy" />

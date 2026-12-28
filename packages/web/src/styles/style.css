@@ -3751,11 +3751,13 @@ footer {
 }
 /* 缩放靠改布局尺寸（SVG 重新栅格化，矢量清晰），位移只做 translate */
 .dgStage img {
+  position: absolute;
+  left: 0;
+  top: 0;
   display: block;
   flex: none;
   max-width: none;
   max-height: none;
-  will-change: transform;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
