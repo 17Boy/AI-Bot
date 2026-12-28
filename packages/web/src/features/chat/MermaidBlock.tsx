@@ -73,19 +73,7 @@ export function MermaidBlock({
   const [errorKind, setErrorKind] = useState("");
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [stageHost, setStageHost] = useState<HTMLElement | null>(null);
-  const [cardW, setCardW] = useState(0);
   const displayName = name || "mermaid";
-
-  // 聊天预览按可用宽度放大到可读字号（≥0.75 倍），放不下时裁到起始侧，点开全屏可平移
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) setCardW(Math.round(entry.contentRect.width));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   // 进入可视区（留 200px 余量）再懒加载引擎；普通聊天不带图就不触发异步块
   useEffect(() => {
@@ -203,15 +191,13 @@ export function MermaidBlock({
                 className="dgbImg"
                 draggable={false}
                 style={{
+                  // 只用 viewBox 决定固有宽，不回读容器宽度：容器窄了由 CSS max-width:100% 收窄，
+                  // 避免「图变宽 → 气泡变宽 → 图更宽」的渐进放大与反复重排
                   width: `${
                     variant === "doc" || !render.compact
-                      ? Math.round(Math.min(render.viewBox.width, cardW || render.viewBox.width))
+                      ? Math.round(render.viewBox.width)
                       : Math.round(
-                          Math.min(
-                            render.viewBox.width,
-                            1200,
-                            Math.max(268, render.viewBox.width * 0.75, cardW || 0),
-                          ),
+                          Math.min(render.viewBox.width, 1200, Math.max(268, render.viewBox.width * 0.75)),
                         )
                   }px`,
                 }}

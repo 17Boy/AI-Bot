@@ -3559,13 +3559,18 @@ footer {
   display: block;
   width: auto;
   height: auto;
-  max-width: none;
+  max-width: 100%;
   max-height: none;
   margin: 0;
 }
-/* 紧凑缩略：固定高度、按起始边裁显（宽度由内联样式按可读比例给） */
+/* 紧凑缩略：固定高度、宽度按 viewBox 给固有值；容器更窄时收窄并按起始边裁显 */
 .dgbCard.compact .dgbOpen {
   height: 228px;
+}
+.dgbCard.compact .dgbImg {
+  height: 228px;
+  object-fit: cover;
+  object-position: left top;
 }
 .dgbBar {
   display: flex;
@@ -3631,6 +3636,19 @@ footer {
 }
 :root.light .dgbRaw {
   background: #00000008 !important;
+}
+/* 从文件查看器进入图表全屏：全屏在 dialog 顶层内，隐藏底层文档与模糊背景，
+   避免每帧重算 dialog::backdrop 的 blur 与底层重绘（实测拖拽掉到 ~30fps） */
+#viewer[open]:has(.dgViewer) {
+  background: #0b0d12;
+}
+#viewer[open]:has(.dgViewer)::backdrop {
+  background: #0b0d12;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#viewer[open]:has(.dgViewer) > :not(.dgViewer) {
+  visibility: hidden;
 }
 /* 全屏层：不透明底，不透出聊天内容 */
 .dgViewer {
