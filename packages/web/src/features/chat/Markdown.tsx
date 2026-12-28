@@ -1,9 +1,25 @@
 import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { MermaidBlock, MermaidStreaming } from "./MermaidBlock";
 
 /** 插件与组件定义保持同一引用：每次渲染都换新引用会让表格、链接子树被卸载重建 */
 const PLUGINS = [remarkGfm];
+
+/** 从 <pre> 的 <code> 子元素里取出围栏语言与原文；只有 mermaid 围栏进图卡，其余照常 */
+function mermaidFence(children: React.ReactNode): string | null {
+  const child = Array.isArray(children) ? children[0] : children;
+  if (!child || typeof child !== "object" || !("props" in child)) return null;
+  const props = (child as { props?: { className?: unknown; children?: unknown } }).props;
+  if (!props) return null;
+  const cls = props.className;
+  if (!(typeof cls === "string" && /\blanguage-mermaid\b/.test(cls))) return null;
+  const raw = props.children;
+  if (typeof raw === "string") return raw;
+  if (Array.isArray(raw)) return raw.filter((part): part is string => typeof part === "string").join("");
+  return "";
+}
+
 const COMPONENTS = {
   a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
     <a href={href} target="_blank" rel="noreferrer">
@@ -15,21 +31,31 @@ const COMPONENTS = {
       <table {...props} />
     </div>
   ),
+  pre: ({ node: _node, children }: { node?: unknown; children?: React.ReactNode }) => {
+    const source = mermaidFence(children);
+    if (source !== null) return <MermaidBlock source={source} variant="chat" />;
+    return <pre>{children}</pre>;
+  },
 };
 
 /** 文本与类名不变就不重渲染：查看器里正文 DOM 会被批注高亮直接改写，不能让 React 重建子树 */
 export const Markdown = memo(function Markdown({
   text,
   className,
+  streaming = false,
 }: {
   text: string;
   className?: string;
+  /** 流式回复：mermaid 围栏先显示源码，消息结束后再渲染 */
+  streaming?: boolean;
 }) {
   return (
     <div className={className ? `md ${className}` : "md"}>
-      <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
-        {text}
-      </ReactMarkdown>
+      <MermaidStreaming.Provider value={streaming}>
+        <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
+          {text}
+        </ReactMarkdown>
+      </MermaidStreaming.Provider>
     </div>
   );
 });

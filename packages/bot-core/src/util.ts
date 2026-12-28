@@ -146,7 +146,7 @@ export function isFile(p: string): boolean {
   }
 }
 
-const TEXT_EXT_RE = /\.(md|markdown|mdx|txt|log|json|jsonc|json5|csv|tsv|ya?ml|toml|xml|ini|conf|cfg|env|properties|html?|css|scss|less|m?js|cjs|jsx|tsx?|py|rb|go|rs|java|kt|c|cc|cpp|h|hpp|cs|php|sh|bash|zsh|bat|cmd|ps1|sql|graphql|gql|vue|svelte|diff|patch)$/i;
+const TEXT_EXT_RE = /\.(md|markdown|mdx|txt|log|mmd|json|jsonc|json5|csv|tsv|ya?ml|toml|xml|ini|conf|cfg|env|properties|html?|css|scss|less|m?js|cjs|jsx|tsx?|py|rb|go|rs|java|kt|c|cc|cpp|h|hpp|cs|php|sh|bash|zsh|bat|cmd|ps1|sql|graphql|gql|vue|svelte|diff|patch)$/i;
 const TEXT_NAME_RE = /^(dockerfile|makefile|license|authors|changelog)$/i;
 
 /** 文本类文件：Markdown、纯文本、配置与源码等，供前端直接预览内容 */

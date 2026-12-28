@@ -5,6 +5,7 @@ import { Icon } from "../../components/Icon";
 import { ActionMenu, type MenuAnchor } from "../../components/ActionMenu";
 import type { PreviewItem } from "../../types";
 import { Markdown } from "../chat/Markdown";
+import { MermaidBlock } from "../chat/MermaidBlock";
 import {
   EXCERPT_MAX_CHARS,
   docKey,
@@ -28,6 +29,7 @@ import {
 import { DocNotesPanel } from "./DocNotesPanel";
 
 const MARKDOWN_RE = /\.(md|markdown)$/i;
+const MMD_RE = /\.mmd$/i;
 /** 选区变化后多久才显示操作入口（毫秒）：桌面等拖选停下，移动端等系统选区手柄稳定，避免反复重排 */
 const SELECTION_SETTLE_MS = 120;
 const TOUCH_SETTLE_MS = 250;
@@ -365,7 +367,10 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
   return (
     <>
       <div className="viewerText docBody" ref={bodyRef} onClick={onBodyClick}>
-        {MARKDOWN_RE.test(item.name || "") ? (
+        {MMD_RE.test(item.name || "") ? (
+          // .mmd 纯源码：直接渲染为图表；失败时图卡内部回退源码，不替换正文父文档
+          <MermaidBlock key={contentKey} source={state.text} variant="doc" name={item.name} />
+        ) : MARKDOWN_RE.test(item.name || "") ? (
           // 高亮是直接改 DOM 的；文档内容换了就让渲染树整体重建，避免 React 复用被拆开的文本节点
           <Markdown key={contentKey} text={state.text} className="viewerMd" />
         ) : (

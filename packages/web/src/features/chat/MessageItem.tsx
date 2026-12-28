@@ -298,14 +298,16 @@ const MsgBody = memo(function MsgBody({
   role,
   text,
   bodyRef,
+  streaming,
 }: {
   role: "user" | "bot";
   text: string;
   bodyRef: RefObject<HTMLDivElement | null>;
+  streaming?: boolean;
 }) {
   return (
     <div className="msgBody" ref={bodyRef}>
-      {role === "user" ? <UserText text={text} /> : <Markdown text={text} />}
+      {role === "user" ? <UserText text={text} /> : <Markdown text={text} streaming={streaming} />}
     </div>
   );
 });
@@ -1080,6 +1082,7 @@ export function MessageItem({
                         role={m.role === "user" ? "user" : "bot"}
                         text={m.text}
                         bodyRef={bodyRef}
+                        streaming={m.streaming}
                       />
                     ) : null}
                   </div>

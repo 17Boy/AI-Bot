@@ -24,6 +24,7 @@ const MIME: Record<string, string> = {
   ".pdf": "application/pdf",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",
+  ".mmd": "text/plain; charset=utf-8",
   ".markdown": "text/markdown; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".csv": "text/csv; charset=utf-8",

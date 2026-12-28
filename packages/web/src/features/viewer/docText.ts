@@ -105,6 +105,8 @@ export function buildIndex(root: HTMLElement): DocIndex {
       if (child.nodeType === Node.TEXT_NODE) pushText(child as Text, literal);
       else if (child.nodeType === Node.ELEMENT_NODE) {
         const el = child as HTMLElement;
+        // 图卡（SVG 文字与操作按钮）不进入正文索引，避免污染批注偏移与选区
+        if (el.hasAttribute("data-no-index")) continue;
         if (el.tagName === "BR") pushSpace();
         else {
           if (BLOCK_TAGS.has(el.tagName)) pushSpace();
