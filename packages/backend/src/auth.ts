@@ -98,7 +98,6 @@ const AUTH_FILE = "auth.json";
 const SESSION_COOKIE = "sbot_session";
 const HOST_SESSION_COOKIE = "__Host-sbot_session";
 const REMEMBER_MAX_AGE = 30 * 24 * 60 * 60;
-const MAX_PASSWORD_BYTES = 256;
 // scrypt 存储参数；每次验证从记录读取参数，便于以后提高成本而无需迁移旧记录。
 const SCRYPT_N = 65536;
 const SCRYPT_R = 8;
@@ -431,9 +430,6 @@ export class AuthService {
     if (typeof password !== "string" || password.length === 0) {
       throw new AuthError(400, "请输入访问密码", "PASSWORD_REQUIRED");
     }
-    if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
-      throw new AuthError(400, "访问密码过长", "PASSWORD_TOO_LONG");
-    }
     return password;
   }
 
@@ -555,10 +551,6 @@ export class AuthService {
     const rateKey = this.rateLimitKey(req);
     this.checkLoginAllowed(rateKey);
     if (typeof password !== "string" || password.length === 0) {
-      this.recordFailure(rateKey);
-      throw new AuthError(400, "访问密码错误", "INVALID_PASSWORD");
-    }
-    if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
       this.recordFailure(rateKey);
       throw new AuthError(400, "访问密码错误", "INVALID_PASSWORD");
     }
