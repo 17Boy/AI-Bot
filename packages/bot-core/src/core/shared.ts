@@ -35,6 +35,7 @@ export function isAnnotatableSource(message: MessageView): boolean {
     !message.wake &&
     !message.streaming &&
     !message.id.startsWith("stream:") &&
+    !message.document &&
     !message.docQuote &&
     !message.messageNotes?.length &&
     !message.question &&
@@ -129,9 +130,12 @@ export function validateQuestionTimeout(input: QuestionTimeout): QuestionTimeout
  */
 export function normalizeDocQuote(value: unknown): DocQuote {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw badRequest("docQuote 必须是对象", "doc_quote_invalid");
-  const raw = value as { path?: unknown; name?: unknown; items?: unknown };
-  if (typeof raw.name !== "string" || raw.name.trim() === "") throw badRequest("docQuote.name 必须是非空字符串", "doc_quote_invalid");
+  const raw = value as { path?: unknown; name?: unknown; items?: unknown; messageId?: unknown };
+  if (typeof raw.name !== "string") throw badRequest("docQuote.name 必须是字符串", "doc_quote_invalid");
   if (raw.path !== undefined && typeof raw.path !== "string") throw badRequest("docQuote.path 必须是字符串", "doc_quote_invalid");
+  if (raw.messageId !== undefined && typeof raw.messageId !== "string") throw badRequest("docQuote.messageId 必须是字符串", "doc_quote_invalid");
+  const messageId = typeof raw.messageId === "string" && raw.messageId.trim() !== "" ? raw.messageId.trim() : undefined;
+  if (!messageId && raw.name.trim() === "") throw badRequest("docQuote.name 必须是非空字符串", "doc_quote_invalid");
   if (!Array.isArray(raw.items)) throw badRequest("docQuote.items 必须是数组", "doc_quote_invalid");
   const items = raw.items.slice(0, DOC_QUOTE_MAX_ITEMS).map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw badRequest("docQuote.items 必须是对象数组", "doc_quote_invalid");
@@ -144,7 +148,12 @@ export function normalizeDocQuote(value: unknown): DocQuote {
     if (excerpt.trim() === "" && comment.trim() === "") throw badRequest("批注的原文与评论不能同时为空", "doc_quote_invalid");
     return { excerpt, comment };
   });
-  return { path: typeof raw.path === "string" ? raw.path : "", name: raw.name, items };
+  return {
+    path: typeof raw.path === "string" ? raw.path : "",
+    name: raw.name,
+    items,
+    ...(messageId ? { messageId } : {}),
+  };
 }
 
 /** 侧栏消息预览：正文为空时先看批注，再退回附件文件名 */

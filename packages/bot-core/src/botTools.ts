@@ -76,6 +76,26 @@ function sendFilesTool(host: CoreHost, botId: string): ToolRegistration {
   });
 }
 
+function sendDocumentTool(host: CoreHost, botId: string): ToolRegistration {
+  return defineTool({
+    name: "send_document",
+    description:
+      "向用户直接发送文档消息，正文用 Markdown，可用 mermaid 围栏嵌入流程图、思维导图等，支持多图与文字穿插（![说明](files/图.png)）。标题可选，无需文件。已有文件用 send_files；发后不重复正文。",
+    parameters: obj({ title: opt(str()), markdown: str() }),
+    execute: async (args) => {
+      try {
+        const result = await host.sendDocumentToUser(botId, {
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          markdown: args.markdown,
+        });
+        return ok(`已发送文档消息：${result.title}`);
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  });
+}
+
 function notifyUserTool(host: CoreHost, botId: string): ToolRegistration {
   return defineTool({
     name: "notify_user",
@@ -608,6 +628,7 @@ export function createBotExtension(host: CoreHost, botId: string): Extension {
   const tools: ToolRegistration[] = [
     askUserTool(host, botId),
     silentFinishTool(),
+    sendDocumentTool(host, botId),
     sendFilesTool(host, botId),
     notifyUserTool(host, botId),
     sendToBotTool(host, botId),

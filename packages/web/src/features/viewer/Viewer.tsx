@@ -125,14 +125,16 @@ function ViewerDialog() {
           if (e.target === e.currentTarget) closeViewer();
         }}
       >
-        <a
-          className="ib"
-          download={item.name || ""}
-          title={kind === "image" ? "保存图片" : "保存文件"}
-          href={item.url}
-        >
-          <Icon name="download" />
-        </a>
+        {!item.document && (
+          <a
+            className="ib"
+            download={item.name || ""}
+            title={kind === "image" ? "保存图片" : "保存文件"}
+            href={item.url}
+          >
+            <Icon name="download" />
+          </a>
+        )}
         {kind === "text" && item.name ? (
           <span className="viewerName grow">{item.name}</span>
         ) : (

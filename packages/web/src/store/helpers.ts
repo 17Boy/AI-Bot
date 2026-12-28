@@ -107,10 +107,24 @@ export function normalizeMessage(
   server: Pick<Server, "id" | "local">,
   message: MessageView,
 ): MessageView {
-  if (!message.attachments?.length) return message;
+  const images = message.document?.images;
+  const hasImages = !!images && Object.keys(images).length > 0;
+  if (!message.attachments?.length && !hasImages) return message;
   return {
     ...message,
-    attachments: message.attachments.map((a) => normalizeAttachment(server, a)),
+    ...(message.attachments?.length
+      ? { attachments: message.attachments.map((a) => normalizeAttachment(server, a)) }
+      : {}),
+    ...(hasImages
+      ? {
+          document: {
+            ...message.document!,
+            images: Object.fromEntries(
+              Object.entries(images).map(([target, url]) => [target, absoluteUrl(server, url)]),
+            ),
+          },
+        }
+      : {}),
   };
 }
 

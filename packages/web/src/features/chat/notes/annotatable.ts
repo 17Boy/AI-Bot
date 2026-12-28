@@ -9,6 +9,7 @@ export function isAnnotatableMessage(message: MessageView): boolean {
     !message.wake &&
     !message.streaming &&
     !message.id.startsWith("stream:") &&
+    !message.document &&
     !message.docQuote &&
     !message.messageNotes?.length &&
     !message.question &&

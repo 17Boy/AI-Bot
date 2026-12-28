@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { createContext, memo, useContext } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MermaidBlock, MermaidDocContext, MermaidStreaming } from "./MermaidBlock";
@@ -20,11 +20,52 @@ function mermaidFence(children: React.ReactNode): string | null {
   return "";
 }
 
+/** 文档消息内联图片映射：只有显式提供映射时才接管 img，未登记或不存在的图片只显示替代文本 */
+const DocImagesContext = createContext<Record<string, string> | null>(null);
+
+function normalizeImageKey(value: string): string {
+  let text = value.trim();
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // 保留原样，按字面匹配
+  }
+  return text.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function resolveDocImage(src: string, images: Record<string, string>): string | undefined {
+  if (src in images) return images[src];
+  const normalized = normalizeImageKey(src);
+  for (const [key, url] of Object.entries(images)) {
+    if (normalizeImageKey(key) === normalized) return url;
+  }
+  return undefined;
+}
+
+function DocImage({
+  src,
+  alt,
+  title,
+}: {
+  src?: string | Blob;
+  alt?: string;
+  title?: string;
+}) {
+  const images = useContext(DocImagesContext);
+  if (images === null) return <img src={typeof src === "string" ? src : undefined} alt={alt} title={title} />;
+  const url = typeof src === "string" ? resolveDocImage(src, images) : undefined;
+  if (!url) return <span className="docImgFallback">{alt || "图片"}</span>;
+  return <img src={url} alt={alt} title={title} />;
+}
+
 const COMPONENTS = {
   a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
     </a>
+  ),
+  img: ({ node: _node, src, alt, title }: { node?: unknown; src?: string | Blob; alt?: string; title?: string }) => (
+    <DocImage src={src} alt={alt} title={title} />
   ),
   table: ({ node: _node, ...props }: { node?: unknown } & React.TableHTMLAttributes<HTMLTableElement>) => (
     <div className="mdTable">
@@ -44,6 +85,7 @@ export const Markdown = memo(function Markdown({
   className,
   streaming = false,
   docDiagrams = false,
+  docImages,
 }: {
   text: string;
   className?: string;
@@ -51,16 +93,20 @@ export const Markdown = memo(function Markdown({
   streaming?: boolean;
   /** 文档查看器内：mermaid 围栏按文档口径直显（不缩成紧凑卡） */
   docDiagrams?: boolean;
+  /** 文档消息的图片映射：仅在提供时接管 img，未提供时保持普通 Markdown 行为 */
+  docImages?: Record<string, string>;
 }) {
   return (
     <div className={className ? `md ${className}` : "md"}>
-      <MermaidStreaming.Provider value={streaming}>
-        <MermaidDocContext.Provider value={docDiagrams}>
-          <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
-            {text}
-          </ReactMarkdown>
-        </MermaidDocContext.Provider>
-      </MermaidStreaming.Provider>
+      <DocImagesContext.Provider value={docImages ?? null}>
+        <MermaidStreaming.Provider value={streaming}>
+          <MermaidDocContext.Provider value={docDiagrams}>
+            <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
+              {text}
+            </ReactMarkdown>
+          </MermaidDocContext.Provider>
+        </MermaidStreaming.Provider>
+      </DocImagesContext.Provider>
     </div>
   );
 });

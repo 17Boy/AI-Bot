@@ -205,6 +205,8 @@ export interface Core {
   listOtherBots(botId: string): Array<{ id: string; name: string; role: string; status: "running" | "idle"; workers: number }>;
   sendBotMessage(fromBotId: string, toBotId: string, message: string, requestId?: string): Promise<void>;
   sendFilesToUser(botId: string, input: { paths: string[]; text?: string }): Promise<Attachment[]>;
+  /** Bot 工具 send_document：把 Markdown 正文作为无实体文件的文档消息发给用户 */
+  sendDocumentToUser(botId: string, input: { title?: string; markdown: string }): Promise<{ title: string }>;
   listBots(includeArchived?: boolean): BotSummary[];
   /** 同服务内手动排序：把 botId 插到 beforeId 之前（null 为末尾），返回重排后的全部摘要 */
   moveBot(botId: string, beforeId: string | null): Promise<BotSummary[]>;

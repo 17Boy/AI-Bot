@@ -117,8 +117,13 @@ interface DocNotesState {
   enterDoc: (key: string) => void;
 }
 
-export const docKey = (botId: string, item: Pick<PreviewItem, "path" | "name" | "url">) =>
-  `${botId}:${item.path || item.name || item.url}`;
+export const docKey = (
+  botId: string,
+  item: Pick<PreviewItem, "path" | "name" | "url" | "document" | "source">,
+) =>
+  item.document
+    ? `docmsg:${botId}:${item.source?.messageId ?? item.path ?? item.name ?? ""}`
+    : `${botId}:${item.path || item.name || item.url}`;
 
 const sameFlags = (a: Record<string, boolean>, b: Record<string, boolean>) => {
   const keys = Object.keys(a);

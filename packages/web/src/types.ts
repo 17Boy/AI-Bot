@@ -7,6 +7,7 @@ import type {
   CompactionThresholds,
   DocQuote,
   DocQuoteItem,
+  DocumentMessage,
   InheritanceView,
   MemoryFileView,
   MessageQuote,
@@ -45,6 +46,7 @@ export type {
   CreateProviderRequest,
   DocQuote,
   DocQuoteItem,
+  DocumentMessage,
   FrpConfig,
   FrpLogEntry,
   FrpState,
@@ -223,6 +225,8 @@ export interface PreviewItem {
   name?: string;
   /** 附件在 Bot files/ 内的路径（从输入框草稿打开时没有） */
   path?: string;
+  /** 文档消息：内联 Markdown 正文与图片映射；有该字段时跳过 fetch，按消息 id 隔离批注 */
+  document?: DocumentMessage;
   /** 明确来源：来自某条消息的附件时带上，用于个人待办标记；草稿等无来源时缺省 */
   source?: PreviewSource;
 }

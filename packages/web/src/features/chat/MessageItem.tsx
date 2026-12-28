@@ -16,6 +16,7 @@ import { ActionMenu } from "../../components/ActionMenu";
 import { ImageMenuItems } from "../../components/ImageMenu";
 import type { MessageMenuState } from "./useMessageInteractions";
 import { Markdown } from "./Markdown";
+import { DocumentRow } from "./DocumentRow";
 import { isAnnotatableMessage } from "./notes/annotatable";
 import { MessageNotesBlock } from "./notes/MessageNotesBlock";
 import { clearNoteMarks, wrapMessageMarks } from "./notes/noteText";
@@ -263,6 +264,18 @@ export function MessageMenu({
               <span>引用回复</span>
             </button>
           )}
+          {menu.message.document && (
+            <button
+              type="button"
+              onClick={() => {
+                onPreview();
+                onClose();
+              }}
+            >
+              <Icon name="eye" />
+              <span>预览</span>
+            </button>
+          )}
           {onAnnotate && isTouchLayout() && isAnnotatableMessage(menu.message) && (
             <button
               type="button"
@@ -312,10 +325,11 @@ const MsgBody = memo(function MsgBody({
   );
 });
 
-/** 文档批注消息气泡：文件名 + 每条批注的原文与评论（纯展示） */
-function DocQuoteBlock({ docQuote }: { docQuote: DocQuote }) {
-  return (
-    <div className="docQuote">
+/** 文档批注消息气泡：文件名/标题 + 每条批注的原文与评论；文档消息批注可跳回原消息 */
+function DocQuoteBlock({ docQuote, botId }: { docQuote: DocQuote; botId: string }) {
+  const jumpToMessage = useAppStore((s) => s.jumpToMessage);
+  const content = (
+    <>
       <span className="quoteFile">
         <Icon name="file-text" />
         <span className="quoteFileName">{docQuote.name}</span>
@@ -326,6 +340,37 @@ function DocQuoteBlock({ docQuote }: { docQuote: DocQuote }) {
           {item.comment && <span className="docQuoteComment">{item.comment}</span>}
         </div>
       ))}
+    </>
+  );
+  const targetId = docQuote.messageId;
+  if (!targetId) return <div className="docQuote">{content}</div>;
+  const jump = () => void jumpToMessage(botId, targetId);
+  return (
+    <div
+      className="docQuote clickable"
+      role="button"
+      tabIndex={0}
+      title="跳转到原消息"
+      onClick={(e) => {
+        const selection = window.getSelection();
+        if (
+          selection &&
+          !selection.isCollapsed &&
+          selection.toString() &&
+          selection.anchorNode &&
+          e.currentTarget.contains(selection.anchorNode)
+        )
+          return;
+        jump();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          jump();
+        }
+      }}
+    >
+      {content}
     </div>
   );
 }
@@ -1020,7 +1065,8 @@ export function MessageItem({
   const tools: ReactNode = chat ? (
     <MessageTools onCopy={onCopy} onReply={onReply} />
   ) : null;
-  const hasTextBubble = chat && (!!m.text || !!m.docQuote || !!m.messageNotes?.length);
+  const hasTextBubble =
+    chat && ((!m.document && !!m.text) || !!m.docQuote || !!m.messageNotes?.length);
   const bodyRef = useRef<HTMLDivElement>(null);
   const noteItems = notes ?? EMPTY_NOTES;
   // 原文高亮：按归一文本偏移把正文包进 <mark class="mk">（同段多处/重叠合并为一个 mark，角标如 3+4）
@@ -1121,7 +1167,7 @@ export function MessageItem({
           </div>
         </div>
       ) : (
-        (m.text || m.docQuote || !!m.messageNotes?.length) &&
+        ((!m.document && m.text) || m.docQuote || !!m.messageNotes?.length) &&
         (m.role === "system" ? (
           <SystemNote
             text={m.text}
@@ -1147,11 +1193,11 @@ export function MessageItem({
                 ) : (
                   <div className="bubble" onClick={onBubbleClick}>
                     {m.quote && <QuoteBlock quote={m.quote} botId={bot.id} />}
-                    {m.docQuote && <DocQuoteBlock docQuote={m.docQuote} />}
+                    {m.docQuote && <DocQuoteBlock docQuote={m.docQuote} botId={bot.id} />}
                     {m.messageNotes?.length ? (
                       <MessageNotesBlock notes={m.messageNotes} botId={bot.id} />
                     ) : null}
-                    {m.text ? (
+                    {m.text && !m.document ? (
                       <MsgBody
                         role={m.role === "user" ? "user" : "bot"}
                         text={m.text}
@@ -1187,7 +1233,19 @@ export function MessageItem({
           {!hasTextBubble && tools}
         </div>
       )}
-      {messageSource && <TodoMark source={messageSource} className="msgMark" />}
+      {m.document && chat && (
+        <div className="attachBlock">
+          <DocumentRow
+            message={m}
+            serverId={serverId}
+            botId={bot.id}
+            onOpenViewer={onOpenViewer}
+            onReply={onReply}
+          />
+          {!hasTextBubble && tools}
+        </div>
+      )}
+      {messageSource && !m.document && <TodoMark source={messageSource} className="msgMark" />}
       {m.question && !m.question.answered && (
         <div className="question">
           <div className="line wrap">

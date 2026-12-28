@@ -63,7 +63,11 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
   const [state, setState] = useState<{
     status: "loading" | "ready" | "error";
     text: string;
-  }>({ status: "loading", text: "" });
+  }>(() =>
+    item.document
+      ? { status: "ready", text: item.document.markdown }
+      : { status: "loading", text: "" },
+  );
   const key = docKey(botId, item);
   const notes = useResolvedNotes(key);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -92,6 +96,10 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
   }, []);
 
   useEffect(() => {
+    if (item.document) {
+      setState({ status: "ready", text: item.document.markdown });
+      return;
+    }
     const ctrl = new AbortController();
     setState({ status: "loading", text: "" });
     fetch(item.url, { signal: ctrl.signal })
@@ -104,7 +112,7 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
         if (!ctrl.signal.aborted) setState({ status: "error", text: "" });
       });
     return () => ctrl.abort();
-  }, [item.url]);
+  }, [item.url, item.document]);
 
   // 批注面板与操作条渲染在文档舞台之外（查看器对话框里），不参与舞台滚动，也不触发「点空白关闭」
   useLayoutEffect(() => {
@@ -418,7 +426,16 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
   return (
     <>
       <div className="viewerText docBody" ref={bodyRef} onClick={onBodyClick}>
-        {MMD_RE.test(item.name || "") ? (
+        {item.document ? (
+          // 文档消息：内联 Markdown 正文，图片只从文档映射取受控地址
+          <Markdown
+            key={contentKey}
+            text={state.text}
+            className="viewerMd"
+            docDiagrams
+            docImages={item.document.images}
+          />
+        ) : MMD_RE.test(item.name || "") ? (
           // .mmd 纯源码：直接渲染为图表；失败时图卡内部回退源码，不替换正文父文档
           <MermaidBlock key={contentKey} source={state.text} variant="doc" name={item.name} />
         ) : MARKDOWN_RE.test(item.name || "") ? (

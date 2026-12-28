@@ -40,6 +40,7 @@ import type {
   Attachment,
   BotStatus,
   DocQuote,
+  DocumentMessage,
   MessageNoteItem,
   MessageQuote,
   MessageView,
@@ -1166,6 +1167,7 @@ export class Runtime implements BotRuntime {
   async appendBotMessage(input: {
     text?: string;
     attachments?: Attachment[];
+    document?: DocumentMessage;
     wake?: string;
     peer?: { botId: string; name: string };
     requestId?: string;
@@ -1189,6 +1191,7 @@ export class Runtime implements BotRuntime {
             ...(input.peer ? { peer: input.peer as unknown as JsonValue } : {}),
             ...(messageId ? { messageId } : {}),
             ...(attachments.length ? { attachments: attachments as unknown as JsonValue } : {}),
+            ...(input.document ? { document: input.document as unknown as JsonValue } : {}),
           },
         }),
       ROOT,
@@ -1329,7 +1332,7 @@ export class Runtime implements BotRuntime {
     const q = input.query.trim().toLowerCase();
     if (!q) return all.slice(-limit);
     const hits = all.filter((m) => {
-      const haystack = [m.text, ...(m.attachments ?? []).map((a) => a.name)].filter(Boolean).join(" ");
+      const haystack = [m.text, m.document?.markdown ?? "", ...(m.attachments ?? []).map((a) => a.name)].filter(Boolean).join(" ");
       return haystack.toLowerCase().includes(q);
     });
     return hits.slice(-limit);
@@ -2210,8 +2213,10 @@ function quoteTextFor(quote: MessageQuote, text: string): string {
  */
 function docQuoteTextFor(docQuote: DocQuote, text: string): string {
   const annotated = docQuote.items.length > 0;
-  const lines = [annotated ? "用户批注了文档" : "用户回复了文档", `文件：${docQuote.name}`];
-  if (docQuote.path) lines.push(`路径：${docQuote.path}`);
+  const lines = docQuote.messageId
+    ? [annotated ? "用户批注了文档消息" : "用户回复了文档消息", `标题：${docQuote.name}`, `消息 id：${docQuote.messageId}`]
+    : [annotated ? "用户批注了文档" : "用户回复了文档", `文件：${docQuote.name}`];
+  if (!docQuote.messageId && docQuote.path) lines.push(`路径：${docQuote.path}`);
   docQuote.items.forEach((item, index) => {
     lines.push(`批注 ${index + 1}`);
     if (item.excerpt) lines.push("原文：", ...item.excerpt.split("\n").map((line) => `> ${line}`));

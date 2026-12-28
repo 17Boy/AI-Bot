@@ -113,6 +113,8 @@ export interface CoreHost {
   sendBotMessage(fromBotId: string, toBotId: string, message: string, requestId?: string): Promise<void>;
   /** 把 Bot 目录内的多个文件登记为附件并发给用户（单个文件不存在时整次失败） */
   sendFilesToUser(botId: string, input: { paths: string[]; text?: string }): Promise<Attachment[]>;
+  /** Bot 工具 send_document：直接发文档消息（Markdown 正文持久在会话，无实体文件） */
+  sendDocumentToUser(botId: string, input: { title?: string; markdown: string }): Promise<{ title: string }>;
 
   providerViews(botId: string): Promise<ProviderView[]>;
   skillViews(botId: string): Promise<SkillView[]>;

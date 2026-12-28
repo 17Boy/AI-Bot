@@ -130,25 +130,30 @@ export function useMessageInteractions(
   const suppressClickOn = useRef<Element | null>(null);
 
   const copyMessage = async (message: MessageView) => {
-    const text = message.messageNotes?.length
-      ? messageNotesCopy(message)
-      : message.text ||
-        (message.docQuote
-          ? docQuoteText(message.docQuote)
-          : (message.attachments ?? [])
-              .map((att) => att.path)
-              .filter(Boolean)
-              .join("\n"));
+    const text = message.document
+      ? message.document.markdown
+      : message.messageNotes?.length
+        ? messageNotesCopy(message)
+        : message.text ||
+          (message.docQuote
+            ? docQuoteText(message.docQuote)
+            : (message.attachments ?? [])
+                .map((att) => att.path)
+                .filter(Boolean)
+                .join("\n"));
     const ok = await copyText(text);
     showToast(ok ? "已复制" : "复制失败，请手动选择文字");
   };
 
   const quoteMessage = (message: MessageView) => {
     if (!bot) return;
-    const text = message.text.trim()
-      ? message.text.length > QUOTE_PREVIEW_MAX
-        ? `${message.text.slice(0, QUOTE_PREVIEW_MAX)}…`
-        : message.text
+    const fullText = message.document
+      ? `[文档] ${message.text.trim() || "文档"}`
+      : message.text;
+    const text = fullText.trim()
+      ? fullText.length > QUOTE_PREVIEW_MAX
+        ? `${fullText.slice(0, QUOTE_PREVIEW_MAX)}…`
+        : fullText
       : "";
     const attachments = (message.attachments ?? []).map((att) => ({
       name: att.name,

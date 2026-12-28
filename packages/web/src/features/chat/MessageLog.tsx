@@ -22,6 +22,7 @@ import {
   useMessageInteractions,
 } from "./useMessageInteractions";
 import { albumsOf, galleryImagesOf, type AlbumImage, type AlbumInfo } from "./albums";
+import { documentPreviewItem } from "./DocumentRow";
 import { attachmentTodoSource } from "../todos/todos";
 import { useMessageNotes, orderNotes, type MessageNoteDraft, type OrderedNote } from "./notes/messageNotesStore";
 import { enterNotesMode } from "./notes/actions";
@@ -194,6 +195,15 @@ export function MessageLog({
           canOpenFolder={canOpenFolder}
           onOpenFolder={(path) => void openFolder(path)}
           onPreview={() => {
+            if (menu.message.document) {
+              const item = documentPreviewItem(
+                menu.message,
+                server?.id ?? "",
+                bot?.id ?? "",
+              );
+              if (item) openViewer([item], 0);
+              return;
+            }
             const file = menu.file;
             const kind = file && previewKindOf(file);
             if (!file?.url || !kind) return;

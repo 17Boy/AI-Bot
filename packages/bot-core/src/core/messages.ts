@@ -1,11 +1,11 @@
 /** 消息、引用、附件与用量 */
 import fs from "node:fs";
 import path from "node:path";
-import type { AnswerQuestionRequest, Attachment, DocQuote, MessageNoteItem, MessageQuote, MessagesPage, MessageView, SendMessageRequest, SendMessageResponse, UsageRange, UsageSourceFilter, UsageSummary } from "@sbot/protocol";
+import type { AnswerQuestionRequest, Attachment, DocQuote, DocumentMessage, MessageNoteItem, MessageQuote, MessagesPage, MessageView, SendMessageRequest, SendMessageResponse, UsageRange, UsageSourceFilter, UsageSummary } from "@sbot/protocol";
 import { ContinueRunError, messageIdFor, type BotInputDraft } from "@sbot/runtime";
 import { writeBotJson, type StoredBot } from "../botData.ts";
 import type { UploadFileInput, RegisterDirectoryRequest, RegisterFileRequest } from "../service.ts";
-import { badRequest, classifyKind, conflict, ensureDir, isFile, newId, notFound, resolveInside, resolveRealInside, sanitizeFileName } from "../util.ts";
+import { badRequest, classifyKind, conflict, ensureDir, isFile, logJson, newId, notFound, resolveInside, resolveRealInside, sanitizeFileName } from "../util.ts";
 import type { Core } from "./types.ts";
 import { QUOTE_MAX_CHARS, isAnnotatableSource, normalizeDocQuote, normalizeMessageNotes } from "./shared.ts";
 import { SCHEDULER_PRIORITY, type SchedulerPriority } from "../tasks.ts";
@@ -94,6 +94,168 @@ type SchedulerAdmission = {
   eventId: string;
   requestId: string;
 };
+
+/** 文档消息标题：可缺省，去掉末尾 .md，空时回退「文档」；不抽取正文 */
+function normalizeDocumentTitle(value: string | undefined): string {
+  const title = (value ?? "").trim().replace(/\.md$/i, "").trim();
+  return title !== "" ? title : "文档";
+}
+
+/** 从 Markdown 正文提取图片节点目标：忽略围栏代码块、行内代码与转义，按出现顺序返回（可重复） */
+function markdownImageTargets(markdown: string): string[] {
+  const lines = markdown.split(/\r?\n/);
+  const kept: string[] = [];
+  let fence: { marker: string; len: number } | null = null;
+  for (const line of lines) {
+    const open = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (open) {
+      const marker = open[1];
+      if (!fence) {
+        fence = { marker: marker[0], len: marker.length };
+        kept.push("");
+        continue;
+      }
+      if (marker[0] === fence.marker && marker.length >= fence.len && /^\s{0,3}(`{3,}|~{3,})\s*$/.test(line)) {
+        fence = null;
+        kept.push("");
+        continue;
+      }
+    }
+    kept.push(fence ? "" : line);
+  }
+  const text = kept.join("\n");
+  const targets: string[] = [];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    if (c === "`") {
+      let k = 1;
+      while (i + k < n && text[i + k] === "`") k++;
+      const run = "`".repeat(k);
+      const end = text.indexOf(run, i + k);
+      if (end >= 0) {
+        i = end + k;
+        continue;
+      }
+      i += k;
+      continue;
+    }
+    if (c === "\\" && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    if (c !== "!" || text[i + 1] !== "[") {
+      i++;
+      continue;
+    }
+    let j = i + 2;
+    let depth = 1;
+    while (j < n && depth > 0) {
+      if (text[j] === "\\" && j + 1 < n) {
+        j += 2;
+        continue;
+      }
+      if (text[j] === "[") depth++;
+      else if (text[j] === "]") depth--;
+      j++;
+    }
+    if (depth !== 0 || text[j] !== "(") {
+      i++;
+      continue;
+    }
+    j++;
+    while (j < n && /\s/.test(text[j])) j++;
+    let dest = "";
+    if (text[j] === "<") {
+      j++;
+      while (j < n && text[j] !== ">") {
+        if (text[j] === "\\" && j + 1 < n) {
+          dest += text[j + 1];
+          j += 2;
+          continue;
+        }
+        dest += text[j++];
+      }
+      if (text[j] === ">") j++;
+    } else {
+      let paren = 0;
+      while (j < n) {
+        const d = text[j];
+        if (d === "\\" && j + 1 < n) {
+          dest += text[j + 1];
+          j += 2;
+          continue;
+        }
+        if (/\s/.test(d) && paren === 0) break;
+        if (d === "(") {
+          paren++;
+          dest += d;
+          j++;
+          continue;
+        }
+        if (d === ")") {
+          if (paren === 0) break;
+          paren--;
+          dest += d;
+          j++;
+          continue;
+        }
+        dest += d;
+        j++;
+      }
+    }
+    while (j < n && text[j] !== ")") {
+      if (text[j] === "\\" && j + 1 < n) j += 2;
+      else j++;
+    }
+    if (text[j] === ")") {
+      targets.push(dest.trim());
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return targets;
+}
+
+/** 把文档内联图片解析到 Bot files/ 内真实图片并登记为附件，返回 源引用→受控地址 映射 */
+async function resolveDocumentImages(core: Core, botId: string, markdown: string): Promise<Record<string, string>> {
+  const filesRoot = path.join(core.botDirOf(botId), "files");
+  const entries = new Map<string, { rel: string; name: string; raws: Set<string> }>();
+  for (const raw of markdownImageTargets(markdown)) {
+    if (raw === "") continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      if (/^(?:\.\/)?files\//.test(raw)) throw badRequest(`文档图片路径无效：${raw}`, "document_image_invalid");
+      continue;
+    }
+    const normalized = decoded.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!normalized.startsWith("files/")) continue;
+    const rest = normalized.slice("files/".length);
+    const segs = rest.split(/[\\/]+/).filter((part) => part.length > 0);
+    if (segs.length === 0) throw badRequest(`文档图片路径无效：${raw}`, "document_image_invalid");
+    if (segs.some((part) => part === "..")) throw badRequest(`文档图片路径越界：${raw}`, "document_image_invalid");
+    const rel = segs.filter((part) => part !== ".").join("/");
+    if (rel === "") throw badRequest(`文档图片路径无效：${raw}`, "document_image_invalid");
+    const abs = resolveInside(filesRoot, rel);
+    if (!isFile(abs)) throw badRequest(`文档图片不存在：${raw}`, "document_image_missing");
+    const real = resolveRealInside(filesRoot, abs, "图片路径越界");
+    const name = path.basename(real);
+    if (classifyKind(name) !== "image") throw badRequest(`文档图片不是图片文件：${raw}`, "document_image_invalid");
+    const existing = entries.get(rel);
+    if (existing) existing.raws.add(raw);
+    else entries.set(rel, { rel, name, raws: new Set([raw]) });
+  }
+  const images: Record<string, string> = {};
+  for (const entry of entries.values()) {
+    const att = await core.resolveAttachmentInput(core.readBot(botId), { type: "path", path: `files/${entry.rel}`, name: entry.name });
+    for (const raw of entry.raws) images[raw] = att.url;
+  }
+  return images;
+}
 
 export function createMessages(core: Core) {
   const drainTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -284,7 +446,13 @@ export function createMessages(core: Core) {
       const text = typeof req.text === "string" ? req.text : "";
       const inputs = req.attachments ?? [];
       // 文档批注单独成一条消息：带选文批注时正文与附件都可以为空；不选文时 items 为空，正文必填
-      const docQuote = req.docQuote === undefined ? undefined : normalizeDocQuote(req.docQuote);
+      let docQuote = req.docQuote === undefined ? undefined : normalizeDocQuote(req.docQuote);
+      if (docQuote?.messageId) {
+        if (docQuote.path.trim() !== "") throw badRequest("文档消息批注不接受文件路径", "doc_quote_invalid");
+        const source = (await core.runtimeOf(botId).getMessagesByIds([docQuote.messageId])).get(docQuote.messageId);
+        if (!source || !source.document) throw badRequest("批注的文档消息不存在或不是文档消息", "doc_quote_invalid");
+        docQuote = { ...docQuote, path: "", name: source.text.trim() || "文档" };
+      }
       // 普通消息批注：先校验结构与长度（在解析附件之前，不合法时不留下已上传/复制的附件）
       const rawNotes = req.messageNotes === undefined ? undefined : normalizeMessageNotes(req.messageNotes);
       if (docQuote && rawNotes) throw badRequest("文档批注与消息批注不能同时发送", "message_note_conflict");
@@ -335,6 +503,10 @@ export function createMessages(core: Core) {
       if (message.role !== "user" && message.role !== "bot") {
         throw badRequest("只能引用用户消息或 Bot 消息", "quote_unsupported");
       }
+      if (message.document) {
+        if (attachmentPath !== undefined) throw badRequest("被引用的附件不存在", "quote_attachment_not_found");
+        return { id: message.id, role: message.role, text: `[文档] ${message.text.trim() || "文档"}` };
+      }
       const all = (message.attachments ?? []).map((att) => ({
         name: att.name,
         kind: att.kind,
@@ -353,6 +525,21 @@ export function createMessages(core: Core) {
         text: attachmentPath === undefined ? (message.text.length > QUOTE_MAX_CHARS ? `${message.text.slice(0, QUOTE_MAX_CHARS)}…` : message.text) : "",
         ...(attachments.length ? { attachments } : {}),
       };
+    },
+
+    /** Bot 工具 send_document：把 Markdown 正文作为文档消息发给用户，不落实体文件 */
+    async sendDocumentToUser(botId: string, input: { title?: string; markdown: string }): Promise<{ title: string }> {
+      const markdown = typeof input.markdown === "string" ? input.markdown : "";
+      if (markdown.trim() === "") throw badRequest("文档正文不能为空", "document_empty");
+      const title = normalizeDocumentTitle(input.title);
+      const images = await resolveDocumentImages(core, botId, markdown);
+      const document: DocumentMessage = {
+        markdown,
+        ...(Object.keys(images).length ? { images } : {}),
+      };
+      await core.runtimeOf(botId).appendBotMessage({ text: title, document });
+      logJson("info", "bot.document_sent", { botId, title, images: Object.keys(images).length });
+      return { title };
     },
 
     attachmentFromRecord(botId: string, record: StoredBot["attachments"][string]): Attachment {

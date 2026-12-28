@@ -3787,3 +3787,16 @@ footer {
     padding: 0 12px;
   }
 }
+
+/* 文档消息：未登记/失效图片的替代文本；文档批注卡片可点击跳原消息 */
+.docImgFallback {
+  display: inline-block;
+  padding: 6px 10px;
+  border: 1px dashed currentColor;
+  border-radius: 8px;
+  opacity: 0.6;
+  font-size: 13px;
+}
+.docQuote.clickable {
+  cursor: pointer;
+}

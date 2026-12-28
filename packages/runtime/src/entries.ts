@@ -2,7 +2,7 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineEntry } from "@earendil-works/pi-durable";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import type { Attachment, DocQuote, MessageNoteItem, MessageQuote, MessageView } from "@sbot/protocol";
+import type { Attachment, DocQuote, DocumentMessage, MessageNoteItem, MessageQuote, MessageView } from "@sbot/protocol";
 import { ENTRY_KIND } from "./kinds.ts";
 import { isTruncatedContinuationText } from "./internal-input.ts";
 
@@ -61,6 +61,8 @@ export type BotMessageData = {
   peer?: JsonValue;
   messageId?: string;
   attachments?: JsonValue;
+  /** 文档消息：text 仅存短显示标题，正文与图片映射在此 */
+  document?: JsonValue;
 };
 export const BotMessageEntry = defineEntry<JsonValue>("sbot.bot_message");
 
@@ -193,6 +195,19 @@ function attachmentsFrom(value: JsonValue | undefined): Attachment[] | undefined
   return value as unknown as Attachment[];
 }
 
+/** 解析持久化的文档消息；旧消息没有该字段，形状不符视为无文档 */
+function documentFrom(value: JsonValue | undefined): DocumentMessage | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, JsonValue>;
+  if (typeof raw.markdown !== "string") return undefined;
+  let images: Record<string, string> | undefined;
+  if (raw.images && typeof raw.images === "object" && !Array.isArray(raw.images)) {
+    const entries = Object.entries(raw.images).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+    if (entries.length > 0) images = Object.fromEntries(entries);
+  }
+  return { markdown: raw.markdown, ...(images ? { images } : {}) };
+}
+
 /** 解析持久化的对端 Bot 引用；形状不符返回 null */
 export function peerRefFrom(value: JsonValue | undefined): PeerRef | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -316,6 +331,7 @@ export function projectEntry(
     case BotMessageEntry.kind: {
       const data = entryData<BotMessageData>(entry);
       const attachments = attachmentsFrom(data?.attachments);
+      const document = documentFrom(data?.document);
       const peer = peerRefFrom(data?.peer);
       const viewId = typeof data?.messageId === "string" && data.messageId !== "" ? data.messageId : id;
       return {
@@ -324,6 +340,7 @@ export function projectEntry(
         role: "bot",
         kind: "message",
         text: data?.text ?? "",
+        ...(document ? { document } : {}),
         ...(data?.wake ? { wake: data.wake } : {}),
         ...(peer ? { peer: { direction: "out" as const, botId: peer.botId, name: peer.name } } : {}),
         ...(attachments ? { attachments } : {}),

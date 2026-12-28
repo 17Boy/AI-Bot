@@ -48,6 +48,7 @@ function searchTerms(query: string | undefined): string[] {
 /** 消息的可检索文本：正文 + 附件名 + 引用/批注/提问等可见字段（不含内部字段与 id/path） */
 function haystackOf(message: MessageView): string {
   const parts: string[] = [message.text ?? ""];
+  if (message.document) parts.push(message.document.markdown ?? "");
   if (message.wake) parts.push(message.wake);
   for (const attachment of message.attachments ?? []) parts.push(attachment.name ?? "");
   if (message.quote) {
@@ -66,6 +67,9 @@ function haystackOf(message: MessageView): string {
 /** 展示/计长用正文：无正文时用可见附件/引用/批注字段替代，保证命中片段有内容可看 */
 function displayTextOf(message: MessageView): string {
   const text = (message.text ?? "").trim();
+  if (message.document && message.document.markdown.trim() !== "") {
+    return text ? `${text}\n${message.document.markdown}` : message.document.markdown;
+  }
   if (text.length > 0) return text;
   const parts: string[] = [];
   if (message.attachments?.length) parts.push(`[附件] ${message.attachments.map((item) => item.name).join("、")}`);

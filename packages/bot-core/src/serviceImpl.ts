@@ -427,6 +427,10 @@ export class BotCoreService implements SbotService, CoreHost, TaskHost {
     return this.core.sendFilesToUser(botId, input);
   }
 
+  sendDocumentToUser(botId: string, input: { title?: string; markdown: string }): Promise<{ title: string }> {
+    return this.core.sendDocumentToUser(botId, input);
+  }
+
   providerViews(botId: string): Promise<ProviderView[]> {
     return this.core.providerViews(botId);
   }

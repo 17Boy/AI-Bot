@@ -8,6 +8,7 @@ import type { Cursor, EntryRecord, Registry } from "@earendil-works/pi-durable";
 import type { FailureInfo } from "./entries.ts";
 import type {
   Attachment,
+  DocumentMessage,
   BotStatus,
   CompactionOperationView,
   CompactionSource,
@@ -304,6 +305,7 @@ export interface BotRuntime {
   appendBotMessage(input: {
     text?: string;
     attachments?: Attachment[];
+    document?: DocumentMessage;
     wake?: string;
     peer?: { botId: string; name: string };
     requestId?: string;

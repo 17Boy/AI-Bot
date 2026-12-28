@@ -36,9 +36,10 @@ export async function sendDocNotes(
     const messageId = await useAppStore.getState().sendDocQuote(
       botId,
       {
-        path: item.path || "",
+        path: item.document ? "" : item.path || "",
         name: item.name || "文档",
         items: list.map((note) => ({ excerpt: note.excerpt, comment: note.comment })),
+        ...(item.document && item.source?.messageId ? { messageId: item.source.messageId } : {}),
       },
       text || undefined,
     );
@@ -77,9 +78,10 @@ export async function sendDocReplyOnly(
     await useAppStore.getState().sendDocQuote(
       botId,
       {
-        path: item.path || "",
+        path: item.document ? "" : item.path || "",
         name: item.name || "文档",
         items: [],
+        ...(item.document && item.source?.messageId ? { messageId: item.source.messageId } : {}),
       },
       text,
     );

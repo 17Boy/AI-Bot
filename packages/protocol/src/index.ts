@@ -395,6 +395,14 @@ export interface DocQuote {
   path: string;
   name: string;
   items: DocQuoteItem[];
+  /** 文档消息批注时指向被批注的文档消息 id；旧文件批注与旧消息没有此字段 */
+  messageId?: string;
+}
+
+/** 文档消息：Bot 直接发送的 Markdown 文档，无实体文件、无路径；images 为 Markdown 图片源引用到受控文件 URL 的映射 */
+export interface DocumentMessage {
+  markdown: string;
+  images?: Record<string, string>;
 }
 
 /** 普通消息批注里的一条：来源消息 id、作者角色（服务端按来源回填）、选中原文与用户意见 */
@@ -422,6 +430,8 @@ export interface MessageView {
   role: MessageRole;
   kind: MessageKind;
   text: string;
+  /** 文档消息：text 仅存短显示标题，正文与图片映射在此 */
+  document?: DocumentMessage;
   wake?: string;
   peer?: MessagePeer;
   quote?: MessageQuote;
