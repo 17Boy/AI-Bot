@@ -19,6 +19,8 @@ import {
 
 /** 流式回复期间先显示源码，等这条消息结束后再渲染图表 */
 export const MermaidStreaming = createContext(false);
+/** 文档查看器内的 Markdown 围栏与 .mmd 一样恒为直显（不缩成紧凑卡），由 Markdown 透传 */
+export const MermaidDocContext = createContext(false);
 
 type Phase = "idle" | "rendering" | "ready" | "error";
 
@@ -64,6 +66,7 @@ export function MermaidBlock({
   name?: string;
 }) {
   const streaming = useContext(MermaidStreaming);
+  const isDoc = variant === "doc" || useContext(MermaidDocContext);
   const dark = useColorScheme() === "dark";
   const showToast = useAppStore((s) => s.showToast);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -108,7 +111,7 @@ export function MermaidBlock({
     }
     let cancelled = false;
     setPhase("rendering");
-    renderMermaid(source, dark, { eager: variant === "doc" })
+    renderMermaid(source, dark, { eager: isDoc })
       .then((result) => {
         if (cancelled) return;
         setRender(result);
@@ -123,7 +126,7 @@ export function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [source, dark, visible, streaming]);
+  }, [source, dark, visible, streaming, isDoc]);
 
   useEffect(() => {
     if (!render) {
@@ -182,7 +185,7 @@ export function MermaidBlock({
       {phase !== "ready" || streaming ? (
         fallback
       ) : (
-        <div className={`dgbCard${variant === "chat" && render?.compact ? " compact" : " direct"}`}>
+        <div className={`dgbCard${!isDoc && render?.compact ? " compact" : " direct"}`}>
           <button type="button" className="dgbOpen" title="查看大图" aria-label="查看大图" onClick={openStage}>
             {blobUrl && render && (
               <img
@@ -194,7 +197,7 @@ export function MermaidBlock({
                   // 只用 viewBox 决定固有宽，不回读容器宽度：容器窄了由 CSS max-width:100% 收窄，
                   // 避免「图变宽 → 气泡变宽 → 图更宽」的渐进放大与反复重排
                   width: `${
-                    variant === "doc" || !render.compact
+                    isDoc || !render.compact
                       ? Math.round(render.viewBox.width)
                       : Math.round(
                           Math.min(render.viewBox.width, 1200, Math.max(268, render.viewBox.width * 0.75)),

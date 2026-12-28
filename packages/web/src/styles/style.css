@@ -3637,6 +3637,39 @@ footer {
 :root.light .dgbRaw {
   background: #00000008 !important;
 }
+/* 查看器内全局 `#viewer img` 规则（max-width/height:100%、object-fit:contain、transform 过渡）
+   优先级高于类选择器，会把文档图卡压扁并把全屏拖动变成 120ms 补间，这里按图表作用域覆盖回来 */
+#viewer .dgbOpen img.dgbImg {
+  max-width: 100%;
+  max-height: none;
+  object-fit: contain;
+  transition: none;
+}
+#viewer .dgbCard.compact .dgbImg {
+  height: 228px;
+  object-fit: cover;
+  object-position: left top;
+}
+#viewer .dgStage img {
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+  transition: none;
+  transform-origin: 0 0;
+  -webkit-transform-origin: 0 0;
+}
+/* 文档查看器（文本舞台）去掉 backdrop-filter：打开与滚动时不再每帧重算对话框与顶栏模糊；
+   图片查看器不带 .viewerStage.text，行为与外观不变 */
+#viewer[open]:has(.viewerStage.text)::backdrop {
+  background: #000c;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#viewer[open]:has(.viewerStage.text) header {
+  background: #0b0b0df2;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 /* 从文件查看器进入图表全屏：全屏在 dialog 顶层内，隐藏底层文档与模糊背景，
    避免每帧重算 dialog::backdrop 的 blur 与底层重绘（实测拖拽掉到 ~30fps） */
 #viewer[open]:has(.dgViewer) {

@@ -372,7 +372,7 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
           <MermaidBlock key={contentKey} source={state.text} variant="doc" name={item.name} />
         ) : MARKDOWN_RE.test(item.name || "") ? (
           // 高亮是直接改 DOM 的；文档内容换了就让渲染树整体重建，避免 React 复用被拆开的文本节点
-          <Markdown key={contentKey} text={state.text} className="viewerMd" />
+          <Markdown key={contentKey} text={state.text} className="viewerMd" docDiagrams />
         ) : (
           <pre key={contentKey} className="viewerRaw">
             {state.text}

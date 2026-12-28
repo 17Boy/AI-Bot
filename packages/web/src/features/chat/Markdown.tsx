@@ -1,7 +1,7 @@
 import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { MermaidBlock, MermaidStreaming } from "./MermaidBlock";
+import { MermaidBlock, MermaidDocContext, MermaidStreaming } from "./MermaidBlock";
 
 /** 插件与组件定义保持同一引用：每次渲染都换新引用会让表格、链接子树被卸载重建 */
 const PLUGINS = [remarkGfm];
@@ -43,18 +43,23 @@ export const Markdown = memo(function Markdown({
   text,
   className,
   streaming = false,
+  docDiagrams = false,
 }: {
   text: string;
   className?: string;
   /** 流式回复：mermaid 围栏先显示源码，消息结束后再渲染 */
   streaming?: boolean;
+  /** 文档查看器内：mermaid 围栏按文档口径直显（不缩成紧凑卡） */
+  docDiagrams?: boolean;
 }) {
   return (
     <div className={className ? `md ${className}` : "md"}>
       <MermaidStreaming.Provider value={streaming}>
-        <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
-          {text}
-        </ReactMarkdown>
+        <MermaidDocContext.Provider value={docDiagrams}>
+          <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
+            {text}
+          </ReactMarkdown>
+        </MermaidDocContext.Provider>
       </MermaidStreaming.Provider>
     </div>
   );
