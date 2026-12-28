@@ -90,6 +90,9 @@ export function ChooseModelDialog() {
   const bot = currentBot(state);
   if (!bot) return null;
   const selected = bot.modelRef;
+  // 失败后「切换模型并继续」复用本选择器：选定后先改主模型（持久生效），再对指定失败提示发起原生 continue
+  const continueMessageId =
+    state.modal?.kind === "choose-model" ? state.modal.thenContinueMessageId : undefined;
   const models = usableModels(bot.providers).map(
     ({ provider, model }) =>
       ["model:" + model.id, modelLabel(model, provider.name)] as [
@@ -98,7 +101,10 @@ export function ChooseModelDialog() {
       ],
   );
   return (
-    <DialogShell title="使用模型" hideFooter>
+    <DialogShell title={continueMessageId ? "切换模型并继续" : "使用模型"} hideFooter>
+      {continueMessageId && (
+        <div className="modelChoiceHint">会更改主模型，然后继续本次运行</div>
+      )}
       {!bot.providersLoaded ? (
         <div className="empty">加载中</div>
       ) : models.length ? (
@@ -109,7 +115,11 @@ export function ChooseModelDialog() {
               type="button"
               className={`modelChoice${selected === id ? " selected" : ""}`}
               data-model-ref={id}
-              onClick={() => void state.setBotModelRef(id)}
+              onClick={() =>
+                continueMessageId
+                  ? void state.switchModelAndContinue(bot.id, continueMessageId, id)
+                  : void state.setBotModelRef(id)
+              }
             >
               <strong>{name}</strong>
               {selected === id && <Icon name="check" />}

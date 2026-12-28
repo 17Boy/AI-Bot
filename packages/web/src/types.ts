@@ -120,6 +120,8 @@ export interface Bot extends Omit<BotSummary, "status" | "thinking"> {
   usageProvider?: string;
   sending?: boolean;
   uploading?: boolean;
+  /** 失败提示上正在进行的「继续运行 / 切换模型并继续」对应的失败消息 id（在途时禁用按钮） */
+  continuingFailure?: string;
 
   messages: MessageView[];
   messagesLoaded?: boolean;

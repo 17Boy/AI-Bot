@@ -855,11 +855,31 @@ function splitFailure(text: string): { summary: string; detail: string } | null 
   return { summary: rest.slice(0, start), detail: rest.slice(start + 1, end) };
 }
 
-/** 系统通知条：桌面端保持完整文本；移动端失败通知默认只显示摘要，详情按需展开 */
-function SystemNote({ text }: { text: string }) {
+/**
+ * 系统通知条：首行简洁原因；失败详情默认收起在「详情」后（旧/新失败记录均如此）。
+ * 仅当前可恢复失败（最新一条消息、Bot 空闲、带结构 recovery 标记）显示「继续运行 / 切换模型并继续」；
+ * 旧版本写入的失败提示无 failure 标记，不显示操作入口。
+ */
+function SystemNote({
+  text,
+  botId,
+  messageId,
+  failure,
+  failureCurrent,
+  failureBusy,
+}: {
+  text: string;
+  botId: string;
+  messageId: string;
+  failure?: MessageView["failure"];
+  failureCurrent: boolean;
+  failureBusy: boolean;
+}) {
   const [open, setOpen] = useState(false);
-  const failure = splitFailure(text);
-  if (!failure || !failure.detail) {
+  const continueFailedRun = useAppStore((s) => s.continueFailedRun);
+  const openModal = useAppStore((s) => s.openModal);
+  const failureParts = splitFailure(text);
+  if (!failureParts) {
     return (
       <div className="systemNoteBody">
         <Icon name="info" />
@@ -867,23 +887,50 @@ function SystemNote({ text }: { text: string }) {
       </div>
     );
   }
-  const { summary, detail } = failure;
+  const { summary, detail } = failureParts;
+  const canContinue = failureCurrent && failure?.recoverable === true;
   return (
     <div className={`systemNoteBody${open ? " open" : ""}`}>
       <Icon name="info" />
       <div className="systemNoteText">
         <div className="systemNoteHead">
           <span>{`Bot 运行失败：${summary}`}</span>
-          <button
-            type="button"
-            className="systemNoteToggle"
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-          >
-            {open ? "收起" : "查看详情"}
-          </button>
+          <span className="failureActions">
+            {canContinue && (
+              <>
+                <button
+                  type="button"
+                  className="failureAction"
+                  disabled={failureBusy}
+                  onClick={() => void continueFailedRun(botId, messageId)}
+                >
+                  {failureBusy ? "正在继续" : "继续运行"}
+                </button>
+                <button
+                  type="button"
+                  className="failureAction"
+                  disabled={failureBusy}
+                  onClick={() =>
+                    openModal({ kind: "choose-model", thenContinueMessageId: messageId })
+                  }
+                >
+                  切换模型并继续
+                </button>
+              </>
+            )}
+            {detail && (
+              <button
+                type="button"
+                className="systemNoteToggle"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+              >
+                {open ? "收起" : "详情"}
+              </button>
+            )}
+          </span>
         </div>
-        <span className="systemNoteDetail">{`（${detail}）`}</span>
+        {detail && <span className="systemNoteDetail">{`（${detail}）`}</span>}
       </div>
     </div>
   );
@@ -897,6 +944,10 @@ export interface MessageItemProps {
   serverId: string;
   /** 这一条是末尾消息，Bot 正在运行或刚提问等待回答时由它挂头像 */
   live: boolean;
+  /** 这条失败提示是当前可继续的失败（最新消息、在最新窗口、Bot 空闲） */
+  failureCurrent?: boolean;
+  /** 这条失败提示上的继续操作正在进行（按钮禁用） */
+  failureBusy?: boolean;
   /** 图集分组：lead 渲染整组图集，member 并入前一条不单独显示 */
   album: AlbumInfo;
   /** 等待出字时的状态文案，按真实状态推导 */
@@ -927,6 +978,8 @@ export function MessageItem({
   bot,
   serverId,
   live,
+  failureCurrent = false,
+  failureBusy = false,
   album,
   thinkingLabel,
   pressing,
@@ -1056,7 +1109,14 @@ export function MessageItem({
       ) : (
         (m.text || m.docQuote || !!m.messageNotes?.length) &&
         (m.role === "system" ? (
-          <SystemNote text={m.text} />
+          <SystemNote
+            text={m.text}
+            botId={bot.id}
+            messageId={m.id}
+            failure={m.failure}
+            failureCurrent={failureCurrent}
+            failureBusy={failureBusy}
+          />
         ) : (
           <>
             {pendingQuestion && (

@@ -56,7 +56,7 @@ export type ModalState =
   | { kind: "edit-provider"; providerId: string }
   | { kind: "edit-model"; providerId: string; modelId?: string }
   | { kind: "add-model"; providerId: string }
-  | { kind: "choose-model" }
+  | { kind: "choose-model"; /** 失败后「切换模型并继续」：选定后先改主模型再发起 continue */ thenContinueMessageId?: string }
   | { kind: "choose-thinking" }
   | { kind: "edit-server"; serverId?: string }
   | {
@@ -309,6 +309,10 @@ export interface AppState {
   ) => Promise<boolean>;
 
   // chat
+  /** 失败后继续运行（原生 continue，不发新消息）；并发双击与服务端幂等双重防重 */
+  continueFailedRun: (botId: string, messageId: string) => Promise<void>;
+  /** 切换主模型（持久生效）后继续本次失败运行 */
+  switchModelAndContinue: (botId: string, messageId: string, ref: string) => Promise<void>;
   setBotDraft: (botId: string, draft: string) => void;
   setBotQuote: (botId: string, quote: MessageQuote | null) => void;
   addBotFiles: (botId: string, files: File[]) => void;

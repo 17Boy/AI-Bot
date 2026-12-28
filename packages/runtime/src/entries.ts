@@ -84,9 +84,48 @@ export const QuestionTimeoutNudgeEntry = defineEntry<JsonValue>("sbot.question_t
 export type QuestionTimeoutNudgeAdmittedData = { messageId: string; time: number; requestId: string };
 export const QuestionTimeoutNudgeAdmittedEntry = defineEntry<JsonValue>("sbot.question_timeout_nudge_admitted");
 
+/**
+ * 运行失败提示的附加信息（写在系统状态 entry 的 data.failure 里）：
+ * 旧版本写入的失败记录没有此字段，因此不会被当作可继续的当前失败。
+ */
+export type FailureInfo = {
+  reason: string;
+  recoverable: boolean;
+  /** 结束该次运行的 durable 任务 id，用于核对提示与 pi.live.runFailure 是同一次失败 */
+  taskId?: string;
+};
+
 /** Bot 主会话失败的系统状态消息（无 model，不进入模型上下文） */
-export type SystemStatusData = { text: string; time: number; reason?: string };
+export type SystemStatusData = { text: string; time: number; reason?: string; failure?: FailureInfo };
 export const SystemStatusEntry = defineEntry<JsonValue>("sbot.system_status");
+
+/**
+ * 可由原生 continue 续跑的失败原因：上下文仍停在未回答的用户输入或工具结果上。
+ * faulted / orphaned / reset 可能上下文不可靠，nothing_to_answer 没有可回答内容，均不提供继续。
+ */
+export const RECOVERABLE_FAILURE_REASONS: ReadonlySet<string> = new Set([
+  "model_error",
+  "no_model",
+  "interrupted",
+  "restart_limit",
+  "turn_limit",
+]);
+
+export function isRecoverableFailure(reason: string | undefined): boolean {
+  return typeof reason === "string" && RECOVERABLE_FAILURE_REASONS.has(reason);
+}
+
+/** 解析持久化的失败附加信息；形状不符（含旧记录）返回 undefined */
+export function failureInfoOf(value: unknown): FailureInfo | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.reason !== "string" || typeof raw.recoverable !== "boolean") return undefined;
+  return {
+    reason: raw.reason,
+    recoverable: raw.recoverable,
+    ...(typeof raw.taskId === "string" ? { taskId: raw.taskId } : {}),
+  };
+}
 
 export interface PiMessageLike {
   role?: string;
@@ -309,7 +348,15 @@ export function projectEntry(
       return null;
     case SystemStatusEntry.kind: {
       const data = entryData<SystemStatusData>(entry);
-      return { id, time: isoFrom(data?.time), role: "system", kind: "message", text: data?.text ?? "" };
+      const failure = failureInfoOf(data?.failure);
+      return {
+        id,
+        time: isoFrom(data?.time),
+        role: "system",
+        kind: "message",
+        text: data?.text ?? "",
+        ...(failure ? { failure: { reason: failure.reason, recoverable: failure.recoverable } } : {}),
+      };
     }
     case ENTRY_KIND.assistant: {
       if (options?.suppressAssistant) return null;

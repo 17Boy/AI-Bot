@@ -1430,6 +1430,7 @@ article.pressing .attachBlock {
   border-radius: 9px;
 }
 #dialog:has(.modelChoiceList){width:min(360px,calc(100vw - 20px))}
+.modelChoiceHint{padding:2px 12px 10px;color:var(--muted);font-size:12px;line-height:1.5}
 .modelChoiceList small,.routeTitle{padding:5px 10px;color:var(--muted);font-size:12px}
 .routeRow{padding:6px 8px;border-bottom:1px solid var(--line);font-size:13px}
 .routeRow .line{gap:4px}
@@ -2807,7 +2808,7 @@ footer {
 
 .systemNote {
   width: fit-content;
-  max-width: 84%;
+  max-width: min(720px, 84%);
   margin: 0 auto 16px;
 }
 .systemNoteBody {
@@ -2833,17 +2834,49 @@ footer {
   overflow-wrap: anywhere;
 }
 .systemNoteBody .systemNoteHead {
-  display: inline;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.systemNoteBody .systemNoteHead > span:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.systemNoteBody .failureActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+.systemNoteBody .failureAction,
+.systemNoteBody .systemNoteToggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.systemNoteBody .failureAction:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .systemNoteBody .systemNoteDetail {
-  display: inline;
+  display: none;
+  margin-top: 4px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.systemNoteBody .systemNoteToggle {
-  display: none;
+.systemNoteBody.open .systemNoteDetail {
+  display: block;
 }
 @media (max-width: 720px) {
-  /* 移动端失败通知：默认只留摘要，详情折叠在「查看详情」后，展开后仍在屏内换行 */
+  /* 移动端失败通知：原因单行占满，操作按钮换行排列，详情默认折叠 */
   .systemNote {
     max-width: calc(100% - 16px);
   }
@@ -2851,31 +2884,15 @@ footer {
     padding: 8px 12px;
   }
   .systemNoteBody .systemNoteHead {
-    display: flex;
     align-items: flex-start;
-    gap: 8px;
   }
-  .systemNoteBody .systemNoteHead > span {
-    flex: 1;
-    min-width: 0;
+  .systemNoteBody .systemNoteHead > span:first-child {
+    flex: 1 1 100%;
   }
+  .systemNoteBody .failureAction,
   .systemNoteBody .systemNoteToggle {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    min-height: 0;
-    padding: 0;
-    color: var(--accent);
-    font-size: 12px;
-  }
-  .systemNoteBody .systemNoteDetail {
-    display: none;
-    margin-top: 6px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .systemNoteBody.open .systemNoteDetail {
-    display: block;
+    min-height: 32px;
+    padding: 0 2px;
   }
 }
 /* 唤醒输入（定时任务 / 启动检查）：居中事件条，详情按需展开 */

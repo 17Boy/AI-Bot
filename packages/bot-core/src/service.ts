@@ -163,6 +163,8 @@ export interface SbotService {
   sendMessage(botId: string, req: SendMessageRequest): Promise<SendMessageResponse>;
   answerQuestion(botId: string, messageId: string, req: AnswerQuestionRequest): Promise<{ ok: true }>;
   abortBot(botId: string): Promise<{ ok: true }>;
+  /** 失败后继续运行：仅当前可恢复的失败提示可受理，原生 continue 不发新消息 */
+  continueBot(botId: string, req: { messageId: string }): Promise<{ ok: true }>;
 
   // ---- 附件 ----
   uploadFiles(botId: string, files: UploadFileInput[]): Promise<Attachment[]>;

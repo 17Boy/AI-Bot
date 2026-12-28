@@ -283,6 +283,10 @@ export class BotCoreService implements SbotService, CoreHost, TaskHost {
     return this.core.abortBot(botId);
   }
 
+  continueBot(botId: string, req: { messageId: string }): Promise<{ ok: true }> {
+    return this.core.continueBot(botId, req);
+  }
+
   uploadFiles(botId: string, files: UploadFileInput[]): Promise<Attachment[]> {
     return this.core.uploadFiles(botId, files);
   }

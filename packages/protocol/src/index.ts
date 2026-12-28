@@ -436,6 +436,13 @@ export interface MessageView {
     /** 超时未回复，提问已过期 */
     expired?: boolean;
   };
+  /** 运行失败提示的机器可读信息；旧版本写入的失败消息没有此字段，不可继续 */
+  failure?: {
+    /** 失败原因（pi.live.runFailure.reason） */
+    reason: string;
+    /** 是否属于可继续恢复的失败类型 */
+    recoverable: boolean;
+  };
 }
 
 export interface MessagesPage {
@@ -482,6 +489,11 @@ export interface SendMessageResponse {
 export interface AnswerQuestionRequest {
   choice: string;
   requestId?: string;
+}
+
+/** 失败后继续运行：messageId 为当前失败提示（Bot 运行失败系统消息）的 id */
+export interface ContinueRunRequest {
+  messageId: string;
 }
 
 export interface CreateProviderRequest {
@@ -794,6 +806,7 @@ export const Routes = {
   searchMessages: (botId: string) => `/api/bots/${botId}/messages/search`,
   answer: (botId: string, messageId: string) => `/api/bots/${botId}/messages/${messageId}/answer`,
   abort: (botId: string) => `/api/bots/${botId}/abort`,
+  continue: (botId: string) => `/api/bots/${botId}/continue`,
   files: (botId: string) => `/api/bots/${botId}/files`,
   fileRegister: (botId: string) => `/api/bots/${botId}/files/register`,
   file: (botId: string, fileId: string) => `/api/bots/${botId}/files/${fileId}`,

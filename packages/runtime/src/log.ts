@@ -1,14 +1,19 @@
 /** 结构化日志与凭据脱敏。 */
 
-const SECRET_PATTERNS: RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{6,}\b/g,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi,
-  /("?(?:apiKey|api_key|access_token|refresh_token|access|refresh)"?\s*[:=]\s*)"[^"]*"/gi,
+/** 凭据脱敏规则：命中部分替换为 [redacted]，保留字段名/前导字面以便定位 */
+const SECRET_PATTERNS: Array<[RegExp, (match: string, g1: string | undefined) => string]> = [
+  [/\bsk-[A-Za-z0-9_-]{6,}\b/g, () => "[redacted]"],
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, () => "Bearer [redacted]"],
+  [/("?(?:apiKey|api_key|access_token|refresh_token|access|refresh)"?\s*[:=]\s*)"[^"]*"/gi, (_m, g1) => `${g1}"[redacted]"`],
+  // URL 查询串里的 key/token/secret（供应商错误常把请求 URL 带进详情）
+  [/([?&](?:api[_-]?key|key|token|access[_-]?token|secret)=)[^&#\s"']+/gi, (_m, g1) => `${g1}[redacted]`],
+  // 未加引号的 x-api-key / api_key: xxx / token=xxx 形式
+  [/((?:x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token)\s*[:=]\s*)[^\s",}]+/gi, (_m, g1) => `${g1}[redacted]`],
 ];
 
 export function redact(text: string): string {
   let out = text;
-  for (const re of SECRET_PATTERNS) out = out.replace(re, (m, g1) => (typeof g1 === "string" ? `${g1}"[redacted]"` : "[redacted]"));
+  for (const [re, replace] of SECRET_PATTERNS) out = out.replace(re, (m, g1: string | undefined) => replace(m, g1));
   return out;
 }
 

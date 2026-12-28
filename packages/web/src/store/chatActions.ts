@@ -5,6 +5,7 @@ import {
   currentBot,
   findBot,
   locateBot,
+  mergeSummary,
   normalizeAttachment,
   normalizeMessage,
   serverRef,
@@ -109,8 +110,42 @@ export async function buildAttachments(
   return { inputs, optimistic };
 }
 
+/**
+ * 仅「当前可恢复失败」可操作：最新一条消息就是该失败提示、处于最新窗口、Bot 空闲且无在途继续请求。
+ * 旧版本写入的失败提示没有 failure 字段，不会显示操作入口。
+ */
+function canContinueFailure(bot: Bot | undefined, messageId: string): boolean {
+  if (!bot || bot.continuingFailure) return false;
+  if (bot.hasNewer || bot.status === "running") return false;
+  const last = bot.messages[bot.messages.length - 1];
+  return (
+    !!last &&
+    last.id === messageId &&
+    last.role === "system" &&
+    last.kind === "message" &&
+    last.failure?.recoverable === true
+  );
+}
+
 export function createChatActions(set: StoreSet, get: StoreGet) {
   const fail = (error: unknown) => toastError((message) => get().showToast(message), error);
+  /** 标记/解除某条失败提示上的继续操作在途（禁用按钮，防连点与切换模型重入） */
+  const setContinuing = (botId: string, messageId: string) => {
+    const located = locateBot(get(), botId);
+    if (!located) return;
+    set((s) => {
+      const bot = findBot(s, located.serverId, botId);
+      if (bot) bot.continuingFailure = messageId;
+    });
+  };
+  const clearContinuing = (botId: string, messageId: string) => {
+    const located = locateBot(get(), botId);
+    if (!located) return;
+    set((s) => {
+      const bot = findBot(s, located.serverId, botId);
+      if (bot && bot.continuingFailure === messageId) delete bot.continuingFailure;
+    });
+  };
   const mergeLatest = async (serverId: string, botId: string) => {
     const located = locateBot(get(), botId);
     if (!located) return;
@@ -579,6 +614,52 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     },
 
     sendMessage: doSend,
+
+    continueFailedRun: async (botId: string, messageId: string) => {
+      const located = locateBot(get(), botId);
+      if (!located) return;
+      const { server, serverId } = located;
+      if (!canContinueFailure(findBot(get(), serverId, botId), messageId)) {
+        get().showToast("没有可继续的运行失败");
+        return;
+      }
+      setContinuing(botId, messageId);
+      try {
+        await api.continueRun(serverRef(server), botId, messageId);
+        // 请求已受理；待运行状态或新消息到达后按钮自然隐藏，超时仅作兜底解锁
+        window.setTimeout(() => clearContinuing(botId, messageId), 10000);
+      } catch (error) {
+        clearContinuing(botId, messageId);
+        fail(error);
+      }
+    },
+
+    switchModelAndContinue: async (botId: string, messageId: string, ref: string) => {
+      const located = locateBot(get(), botId);
+      if (!located) return;
+      const { server, serverId } = located;
+      if (!canContinueFailure(findBot(get(), serverId, botId), messageId)) {
+        get().showToast("没有可继续的运行失败");
+        return;
+      }
+      setContinuing(botId, messageId);
+      let switched = false;
+      try {
+        const summary = await api.setBotModel(serverRef(server), botId, { modelRef: ref });
+        switched = true;
+        set((s) => {
+          const bot = findBot(s, serverId, botId);
+          if (bot) mergeSummary(bot, summary);
+          s.modal = null;
+        });
+        await api.continueRun(serverRef(server), botId, messageId);
+        window.setTimeout(() => clearContinuing(botId, messageId), 10000);
+      } catch (error) {
+        clearContinuing(botId, messageId);
+        if (switched) set((s) => { s.modal = null; });
+        fail(error);
+      }
+    },
 
     chooseAnswer: async (botId: string, messageId: string, choice: string) => {
       const located = locateBot(get(), botId);

@@ -57,11 +57,15 @@ const EVENT_APPLIERS: {
     if (!bot) return;
     bot.status = event.status;
     bot.workers = event.workers;
+    // 继续成功把 run 跑起来了：解除继续操作的在途锁（失败时由发起动作自行解除）
+    if (event.status === "running" && bot.continuingFailure) delete bot.continuingFailure;
   },
   "message.append": ({ s, srv, serverId }, event) => {
     const bot = findInServer(srv, event.botId);
     if (!bot) return;
     const message = normalizeMessage(srv, event.message);
+    // 新消息到达说明失败提示已不是最新：解除继续操作的在途锁
+    if (!message.streaming && bot.continuingFailure) delete bot.continuingFailure;
     // 正在看搜索跳转得到的旧窗口时，新消息不属于这个窗口，等回到最新时一并拉取
     if (bot.messagesLoaded && !bot.hasNewer) upsertMessage(bot, message);
     // 流式占位可能被撤回，预览和未读等有可见结果再更新。
@@ -89,6 +93,7 @@ const EVENT_APPLIERS: {
       bot.messages = bot.messages.filter((m) => m.id !== event.messageId);
     }
     if (cleared) return;
+    if (bot.continuingFailure) delete bot.continuingFailure;
     if (bot.messagesLoaded && !bot.hasNewer) upsertMessage(bot, message);
     if (isPeerBotMessage(message)) return;
     updateLastMessage(bot, message);

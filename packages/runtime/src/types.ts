@@ -5,6 +5,7 @@
  * 产品定义文件 / 继承 / 工具语义属于 bot-core，不在 runtime。
  */
 import type { Cursor, EntryRecord, Registry } from "@earendil-works/pi-durable";
+import type { FailureInfo } from "./entries.ts";
 import type {
   Attachment,
   BotStatus,
@@ -215,6 +216,19 @@ export interface OpenBotRuntimeOptions {
   questionTimeout?: number;
 }
 
+/** 失败后继续被拒的原因：busy 正在运行；no_failure 当前没有失败或失败提示已不是最新；not_recoverable 失败类型不可继续 */
+export type ContinueRunErrorCode = "busy" | "no_failure" | "not_recoverable";
+
+export class ContinueRunError extends Error {
+  constructor(
+    readonly code: ContinueRunErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ContinueRunError";
+  }
+}
+
 export interface ResumeResult {
   /** 恢复后仍存在/未结束的 Worker 数量 */
   activeWorkers: number;
@@ -278,8 +292,14 @@ export interface BotRuntime {
   appendQuestion(input: { question: string; choices: string[] }): Promise<{ messageId: string }>;
   /** 提问超时分钟数（只影响之后发出的提问） */
   configureQuestionTimeout(minutes: number): void;
-  /** 追加一条无 model 的系统状态消息（run 失败、恢复提示等），不进入模型上下文 */
-  appendSystemStatus(text: string): Promise<{ messageId: string }>;
+  /** 追加一条无 model 的系统状态消息（run 失败、恢复提示等），不进入模型上下文；失败时带结构化信息 */
+  appendSystemStatus(text: string, failure?: FailureInfo): Promise<{ messageId: string }>;
+  /**
+   * 失败后继续运行（pi-durable 原生 continue）：不新增用户消息、不写新 entry，直接把当前上下文交给模型。
+   * 仅当主会话空闲、存在可恢复的 pi.live.runFailure，且最新一条可见消息就是该次失败的失败提示时受理；
+   * 同一条失败提示重复点击幂等（固定 requestId），不会起第二个 run。
+   */
+  continueRoot(input?: { failureMessageId?: string }): Promise<{ ok: true }>;
   /** 追加一条 Bot 主动消息（给用户的可见消息或 Bot 间回信记录，可带多个附件），不进入模型上下文 */
   appendBotMessage(input: {
     text?: string;

@@ -10,8 +10,10 @@ import {
   RunSourceTracker,
   entryData,
   extractAssistantText,
+  isRecoverableFailure,
   mayBePlaceholderText,
   projectEntry,
+  type FailureInfo,
 } from "./entries.ts";
 import { redact, type Logger } from "./log.ts";
 import type { OpenBotRuntimeOptions, RuntimeEvent } from "./types.ts";
@@ -50,8 +52,8 @@ export interface StreamProjectorHost {
   onViewHandled(initial: boolean, busy: boolean): void;
   /** 当前 run 的输入是否全部来自其他 Bot（用于抑制流式占位） */
   runInputsPeerOnly(inputs: readonly string[]): boolean;
-  /** 追加一条无 model 的系统状态消息（run 失败时） */
-  appendSystemStatus(text: string): Promise<{ messageId: string }>;
+  /** 追加一条无 model 的系统状态消息（run 失败时带结构化 failure，供继续运行入口核对） */
+  appendSystemStatus(text: string, failure?: FailureInfo): Promise<{ messageId: string }>;
   onRunFailure?: OpenBotRuntimeOptions["onRunFailure"];
 }
 
@@ -264,9 +266,14 @@ export class StreamProjector {
     } catch (err) {
       this.host.logger.warn("onRunFailure callback failed", { error: err });
     }
+    const failureInfo: FailureInfo = {
+      reason: failure.reason,
+      recoverable: isRecoverableFailure(failure.reason),
+      taskId: String(failure.taskId),
+    };
     this.serial = this.serial
       .then(async () => {
-        await this.host.appendSystemStatus(text);
+        await this.host.appendSystemStatus(text, failureInfo);
       })
       .catch((err) => this.host.logger.error("append system status failed", { error: err }));
   }

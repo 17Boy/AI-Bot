@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { SendMessageRequest } from "@sbot/protocol";
+import type { ContinueRunRequest, SendMessageRequest } from "@sbot/protocol";
 import type { SbotService } from "@sbot/bot-core";
 import { badRequest, requireObject } from "../errors.ts";
 import { objectBody, parseLimit, requireLocalClient, requireString, type BotParams, type MessageParams } from "./shared.ts";
@@ -65,4 +65,15 @@ export function registerMessageRoutes(app: FastifyInstance, service: SbotService
   });
 
   app.post<{ Params: BotParams }>("/api/bots/:botId/abort", async (req) => service.abortBot(req.params.botId));
+
+  // 失败后继续运行：只接受当前可恢复的失败提示（messageId 必填）；不发新消息，重复提交幂等
+  app.post<{ Params: BotParams; Body: ContinueRunRequest }>(
+    "/api/bots/:botId/continue",
+    { schema: { body: { type: "object", required: ["messageId"], properties: { messageId: { type: "string" } } } } },
+    async (req) => {
+      const messageId = typeof req.body?.messageId === "string" ? req.body.messageId.trim() : "";
+      if (!messageId) throw badRequest("messageId 必须是非空字符串");
+      return service.continueBot(req.params.botId, { messageId });
+    },
+  );
 }

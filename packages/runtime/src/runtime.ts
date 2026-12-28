@@ -8,6 +8,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   AgentDoc,
+  ConversationBusy,
   ConversationIdle,
   GenerationTask,
   Harness,
@@ -63,6 +64,7 @@ import type {
   WorkerInfo,
   WorkerNote,
 } from "./types.ts";
+import { ContinueRunError } from "./types.ts";
 import {
   AnswerEntry,
   AdmittedUserInputEntry,
@@ -76,8 +78,11 @@ import {
   UserMessageEntry,
   entryData,
   answerMapOf,
+  failureInfoOf,
   inputPeerOriginOf,
+  isRecoverableFailure,
   projectAll,
+  type FailureInfo,
   type PeerRef,
 } from "./entries.ts";
 import { searchProjectedHistory } from "./history-search.ts";
@@ -260,7 +265,7 @@ export class Runtime implements BotRuntime {
         if (!initial && !busy && this.pendingStore.size > 0) this.pendingStore.schedule();
       },
       runInputsPeerOnly: (inputs) => this.runInputsPeerOnly(inputs),
-      appendSystemStatus: (text) => this.appendSystemStatus(text),
+      appendSystemStatus: (text, failure) => this.appendSystemStatus(text, failure),
       onRunFailure: options.onRunFailure,
     });
     this.workerAnchorTask = createWorkerAnchorTask({
@@ -510,7 +515,9 @@ export class Runtime implements BotRuntime {
           }),
         registry: this.options.registry,
         // steeringMode: "all" 让同一工具轮边界前到达的多条 steer 一次性加入当前 run；Bot 主会话不使用 steer。
-        settings: { followUpMode: "all", steeringMode: "all", afterFailedRun: "keep" },
+        // retry：只覆盖框架层重试次数为 5（最多 6 次请求），退避沿用原生 2s×2^(n-1)（封顶 60s）；
+        // 不设 stream/SDK 层重试，不设单次请求超时以外的特殊等待或累计时限。
+        settings: { followUpMode: "all", steeringMode: "all", afterFailedRun: "keep", retry: { maxRetries: 5 } },
         env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd || this.options.botDir }),
         onReport: (report) => {
           const err = (report as { error?: unknown })?.error;
@@ -1101,13 +1108,59 @@ export class Runtime implements BotRuntime {
     return { messageId };
   }
 
-  async appendSystemStatus(text: string): Promise<{ messageId: string }> {
+  async appendSystemStatus(text: string, failure?: FailureInfo): Promise<{ messageId: string }> {
     const root = this.requireRoot();
-    const entry = await root.commit(
-      (tx) => tx.appendEntry(SystemStatusEntry, root.id, { data: { text, time: Date.now() } }),
-      ROOT,
-    );
+    const data = {
+      text,
+      time: Date.now(),
+      ...(failure ? { reason: failure.reason, failure } : {}),
+    };
+    const entry = await root.commit((tx) => tx.appendEntry(SystemStatusEntry, root.id, { data }), ROOT);
     return { messageId: String(entry.id) };
+  }
+
+  /**
+   * 失败后继续运行（pi-durable 原生 continue）：不新增用户消息、不写新 entry。
+   * 受理条件（缺一不可）：会话空闲；pi.live.runFailure 存在且为可恢复原因；最新一条可见消息就是该次失败的失败提示。
+   * 旧版本写入的失败提示没有 data.failure，或失败后又有新消息（旧记录），一律拒绝。
+   */
+  async continueRoot(input?: { failureMessageId?: string }): Promise<{ ok: true }> {
+    const harness = this.requireHarness();
+    const root = this.requireRoot();
+    if (this.closing) throw new ContinueRunError("busy", "Bot 正在关闭，无法继续");
+    const live = (await harness.snapshot(LiveDoc, root.id, ROOT)) as
+      | { run?: unknown; generation?: unknown; runFailure?: { taskId: unknown; reason: string } }
+      | undefined;
+    if (live?.run !== undefined || live?.generation !== undefined) {
+      throw new ContinueRunError("busy", "Bot 正在运行，稍后再试");
+    }
+    const runFailure = live?.runFailure;
+    if (!runFailure) throw new ContinueRunError("no_failure", "没有可继续的运行失败");
+    if (!isRecoverableFailure(runFailure.reason)) {
+      throw new ContinueRunError("not_recoverable", "本次失败不支持继续");
+    }
+    // 最新一条可见消息必须就是这次失败的提示（同一 taskId），避免对旧失败记录或已恢复的会话误续。
+    const entries = await this.allRootEntries();
+    const messages = projectAll(entries);
+    const last = messages[messages.length - 1];
+    const lastEntry = last ? entries.find((item) => String(item.id) === last.id) : undefined;
+    const failure = lastEntry ? failureInfoOf(entryData<{ failure?: unknown }>(lastEntry)?.failure) : undefined;
+    const sameFailure =
+      !!last &&
+      last.role === "system" &&
+      last.failure?.recoverable === true &&
+      last.failure.reason === runFailure.reason &&
+      failure?.taskId === String(runFailure.taskId) &&
+      (input?.failureMessageId === undefined || input.failureMessageId === last.id);
+    if (!sameFailure) throw new ContinueRunError("no_failure", "没有可继续的运行失败");
+    // 固定 requestId：同一条失败提示重复提交（双击/重试）只会命中同一个 submission，不会起第二个 run。
+    try {
+      await root.submit({ type: "continue", requestId: `continue:run:${last.id}` }, ROOT);
+    } catch (err) {
+      if (err instanceof ConversationBusy) throw new ContinueRunError("busy", "Bot 正在运行，稍后再试");
+      throw err;
+    }
+    return { ok: true };
   }
 
   async appendBotMessage(input: {

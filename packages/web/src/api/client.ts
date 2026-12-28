@@ -9,6 +9,7 @@ import type {
   CompactionOperationView,
   CompactionStatusView,
   CompactionThresholds,
+  ContinueRunRequest,
   CreateBotRequest,
   CreateProviderRequest,
   FetchedProviderModel,
@@ -544,6 +545,19 @@ export async function sendMessage(
   return apiFetch(server, Routes.messages(botId), {
     method: "POST",
     json: request,
+  });
+}
+
+/** 失败后继续运行：messageId 为当前失败提示的消息 id（不发新消息，重复提交幂等） */
+export async function continueRun(
+  server: ServerRef,
+  botId: string,
+  messageId: string,
+): Promise<{ ok: true }> {
+  const body: ContinueRunRequest = { messageId };
+  return apiFetch(server, Routes.continue(botId), {
+    method: "POST",
+    json: body,
   });
 }
 

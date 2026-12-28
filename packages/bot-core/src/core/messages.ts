@@ -2,10 +2,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AnswerQuestionRequest, Attachment, DocQuote, MessageNoteItem, MessageQuote, MessagesPage, MessageView, SendMessageRequest, SendMessageResponse, UsageRange, UsageSourceFilter, UsageSummary } from "@sbot/protocol";
-import { messageIdFor, type BotInputDraft } from "@sbot/runtime";
+import { ContinueRunError, messageIdFor, type BotInputDraft } from "@sbot/runtime";
 import { writeBotJson, type StoredBot } from "../botData.ts";
 import type { UploadFileInput, RegisterDirectoryRequest, RegisterFileRequest } from "../service.ts";
-import { badRequest, classifyKind, ensureDir, isFile, newId, notFound, resolveInside, resolveRealInside, sanitizeFileName } from "../util.ts";
+import { badRequest, classifyKind, conflict, ensureDir, isFile, newId, notFound, resolveInside, resolveRealInside, sanitizeFileName } from "../util.ts";
 import type { Core } from "./types.ts";
 import { QUOTE_MAX_CHARS, isAnnotatableSource, normalizeDocQuote, normalizeMessageNotes } from "./shared.ts";
 import { SCHEDULER_PRIORITY, type SchedulerPriority } from "../tasks.ts";
@@ -514,6 +514,23 @@ export function createMessages(core: Core) {
 
     async abortBot(botId: string): Promise<{ ok: true }> {
       await core.runtimeOf(botId).abortRoot();
+      return { ok: true };
+    },
+
+    /** 失败后继续运行：只接受当前可恢复的失败提示，委托 runtime 走 pi-durable 原生 continue（不发新消息） */
+    async continueBot(botId: string, req: { messageId: string }): Promise<{ ok: true }> {
+      core.assertActive(botId);
+      const messageId = typeof req?.messageId === "string" ? req.messageId.trim() : "";
+      if (!messageId) throw badRequest("缺少失败提示的消息 id", "invalid_message");
+      try {
+        await core.runtimeOf(botId).continueRoot({ failureMessageId: messageId });
+      } catch (error) {
+        if (error instanceof ContinueRunError) {
+          const code = error.code === "busy" ? "busy" : error.code === "not_recoverable" ? "not_recoverable" : "no_failure";
+          throw conflict(error.message, code);
+        }
+        throw error;
+      }
       return { ok: true };
     },
 

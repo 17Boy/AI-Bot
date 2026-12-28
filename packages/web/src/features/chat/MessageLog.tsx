@@ -302,6 +302,12 @@ function MessageList({
             bot={bot}
             serverId={serverId}
             live={live}
+            failureCurrent={
+              i === messages.length - 1 &&
+              !bot.hasNewer &&
+              bot.status !== "running"
+            }
+            failureBusy={bot.continuingFailure === m.id}
             album={albums[i]}
             thinkingLabel={waitingLabel(messages[messages.length - 1])}
             pressing={pressingId === m.id}
