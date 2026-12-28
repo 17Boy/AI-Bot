@@ -27,6 +27,7 @@ import {
   type MarkRange,
 } from "./docText";
 import { DocNotesPanel } from "./DocNotesPanel";
+import { NotePeek } from "../notes/NotePeek";
 
 const MARKDOWN_RE = /\.(md|markdown)$/i;
 const MMD_RE = /\.mmd$/i;
@@ -79,6 +80,10 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
   const pickedBlockRef = useRef<HTMLElement | null>(null);
   const quickKey = useDocNotes((s) => (s.quick && s.quick.key === key ? s.quick.key : null));
   const quickOpen = !!quickKey;
+  // 点原文高亮直接弹出的单条查看层（不打开列表、不占桌面右侧栏）
+  const peekId = useDocNotes((s) => s.peekId);
+  const peekNote = peekId ? (notes.find((note) => note.id === peekId) ?? null) : null;
+  const [peekAnchor, setPeekAnchor] = useState<MenuAnchor | null>(null);
 
   useEffect(() => {
     const onResize = () => setTouch(isTouchLayout());
@@ -331,17 +336,63 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
     };
   }, [quickOpen, touch]);
 
-  // 点高亮 → 面板定位到该条；刚拖选完（选区还留着）时不把这次抬手当作点高亮
+  // 单条查看层跟着高亮走：桌面贴高亮（滚动时更新锚点，滚出可视区就收起）；整篇意见没有高亮，贴正文上方
+  useEffect(() => {
+    if (!peekId) {
+      setPeekAnchor(null);
+      return;
+    }
+    const stage = stageRef.current;
+    const body = bodyRef.current;
+    if (!stage || !body) return;
+    const measure = () => {
+      const mark = body.querySelector<HTMLElement>(`mark.docMark[data-note="${peekId}"]`);
+      if (!mark) {
+        setPeekAnchor(null);
+        return;
+      }
+      const r = mark.getBoundingClientRect();
+      const sr = stage.getBoundingClientRect();
+      if (r.bottom < sr.top + 4 || r.top > sr.bottom - 4) {
+        useDocNotes.getState().closePeek();
+        return;
+      }
+      setPeekAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    };
+    measure();
+    let raf = 0;
+    const on = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    };
+    stage.addEventListener("scroll", on, { passive: true });
+    window.addEventListener("resize", on);
+    window.visualViewport?.addEventListener("resize", on);
+    return () => {
+      cancelAnimationFrame(raf);
+      stage.removeEventListener("scroll", on);
+      window.removeEventListener("resize", on);
+      window.visualViewport?.removeEventListener("resize", on);
+    };
+  }, [peekId, contentKey, state.status]);
+
+  // 点高亮 → 直接弹出该条（查看/编辑/删除），不先打开列表；列表已主动打开时只在列表里定位。刚拖选完时不当作点高亮
   const onBodyClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const body = bodyRef.current;
     const mark = (e.target as HTMLElement).closest<HTMLElement>("mark.docMark");
     if (!body || !mark || !body.contains(mark)) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && body.contains(selection.anchorNode)) return;
+    const id = mark.dataset.note ?? null;
+    if (!id) return;
     const store = useDocNotes.getState();
-    store.setActive(mark.dataset.note ?? null, "doc");
-    if (!store.panelOpen) store.openPanel(key);
-  }, [key]);
+    if (store.panelOpen) {
+      store.setActive(id, "doc");
+      return;
+    }
+    store.openPeek(id);
+    store.setActive(id, "peek");
+  }, []);
 
   if (state.status !== "ready") {
     return (
@@ -422,6 +473,71 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
                   <span>整段</span>
                 </button>
               </div>
+            )}
+            {peekNote && (
+              <NotePeek
+                key={peekNote.id}
+                excerpt={peekNote.excerpt}
+                comment={peekNote.comment}
+                statusLabel={
+                  peekNote.missing
+                    ? "原文已变化"
+                    : peekNote.status === "sent"
+                      ? "已发送"
+                      : peekNote.status === "failed"
+                        ? "发送失败"
+                        : peekNote.status === "sending"
+                          ? "正在发送"
+                          : ""
+                }
+                failed={peekNote.status === "failed"}
+                editable={peekNote.status === "draft" || peekNote.status === "failed"}
+                reply={
+                  peekNote.replyPreview
+                    ? {
+                        preview: peekNote.replyPreview,
+                        onJumpReply: () => {
+                          if (!peekNote.replyId) return;
+                          const app = useAppStore.getState();
+                          app.closeViewer();
+                          void app.jumpToMessage(botId, peekNote.replyId);
+                        },
+                        onJumpMessage: () => {
+                          if (!peekNote.messageId) return;
+                          const app = useAppStore.getState();
+                          app.closeViewer();
+                          void app.jumpToMessage(botId, peekNote.messageId);
+                        },
+                      }
+                    : null
+                }
+                onSave={(value) => useDocNotes.getState().setComment(key, peekNote.id, value)}
+                onDelete={() =>
+                  useAppStore
+                    .getState()
+                    .confirmDelete(
+                      "删除批注",
+                      "删除后不可恢复",
+                      () => useDocNotes.getState().removeNote(key, peekNote.id),
+                      "删除",
+                      true,
+                    )
+                }
+                onClose={() => useDocNotes.getState().closePeek()}
+                dialog={host}
+                touch={touch}
+                anchor={
+                  peekAnchor ??
+                  (host
+                    ? (() => {
+                        const r = host.getBoundingClientRect();
+                        const cx = r.left + r.width / 2;
+                        const y = r.top + 56;
+                        return { left: cx - 80, right: cx + 80, top: y, bottom: y };
+                      })()
+                    : null)
+                }
+              />
             )}
             <DocNotesPanel botId={botId} docKey={key} item={item} stageRef={stageRef} />
           </>,

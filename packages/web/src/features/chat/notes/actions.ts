@@ -1,4 +1,4 @@
-/** 消息批注的跨组件动作：模式切换、面板开关、点摘录/角标/批注条时定位到原文并闪烁批注条 */
+/** 消息批注的跨组件动作：模式切换、面板开关、列表点摘录时定位到原文 */
 import { isTouchLayout } from "../../notes/noteShared";
 import { useMessageNotes, type ChatNotesPatch } from "./messageNotesStore";
 
@@ -75,12 +75,4 @@ export function scrollToChatNote(messageId: string, noteId: string): void {
   const top = tr.top - lr.top;
   const want = Math.max(20, lr.height * (isTouchLayout() ? 0.16 : 0.24));
   if (top < want || top > lr.height - want - tr.height) log.scrollTop += top - want;
-
-  const row = document.querySelector<HTMLElement>(`#messages .inote[data-note="${noteId}"]`);
-  if (row) {
-    row.removeAttribute("data-flash");
-    void row.offsetWidth;
-    row.setAttribute("data-flash", "");
-    window.setTimeout(() => row.removeAttribute("data-flash"), 1800);
-  }
 }

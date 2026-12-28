@@ -35,6 +35,66 @@
   padding: 7px 12px;
 }
 
+/* 底部入口（列表没开时）：查看批注 (N) 与 发送 分开；发送一键合发全部待发 + 整体回复 */
+.docDock {
+  position: absolute;
+  left: 50%;
+  bottom: calc(16px + max(8px, env(safe-area-inset-bottom, 0px)));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 8px 26px #000a;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.docDock button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.docDock .docDockView {
+  background: transparent;
+  color: var(--ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .docDock .docDockView:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+}
+.docDock .docDockView:active {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.docDock .docDockSend {
+  padding: 0 18px;
+  background: var(--accent);
+  color: #181521;
+}
+.docDock .docDockSend:disabled {
+  opacity: 0.5;
+}
+/* 选文工具条 / 轻量编辑器出现时让位：底部入口不遮挡它们（否则点不到「批注」） */
+#viewer:has(.docSelectBar) .docDock,
+#viewer:has(.noteQuick) .docDock {
+  display: none;
+}
+/* 底部入口出现时给正文多留一点底：不遮住最后几行 */
+#viewer:has(.docDock) .viewerText {
+  margin-bottom: 88px;
+}
+
 /* 原文高亮：草稿强调色底，已发送细下划线，已回复弱化下划线，发送失败红色描边 */
 mark.docMark {
   padding: 1px 0;
@@ -217,9 +277,29 @@ mark.docMark[data-active] {
 .docNotes:not(.sheet) .docNote.active .docNoteExcerpt {
   border-left-color: color-mix(in srgb, var(--accent) 78%, transparent);
 }
-.docNotes:not(.sheet) .docNote[data-status="draft"] .docNoteHead,
 .docNotes:not(.sheet) .docNote[data-replied="true"] .docNoteHead {
   display: none;
+}
+/* 桌面列表也显示待发序号（与移动端、高亮、单条查看层一致）；草稿头行只留序号，右上留给编辑/删除 */
+.docNotes:not(.sheet) .docNote[data-status="draft"] .docNoteHead {
+  min-height: 22px;
+  padding-right: 62px;
+}
+.docNotes:not(.sheet) .docNote[data-status="draft"] .docNoteHead .docNoteStatus {
+  display: none;
+}
+.docNotes:not(.sheet) .docNoteHead .docNum {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #181521;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
 }
 .docNotes:not(.sheet) .docNote[data-status="draft"] > .docNoteExcerpt {
   padding-right: 54px;
@@ -723,5 +803,18 @@ mark.docMark[data-active] {
   .docNotes,
   .docNotes.sheet {
     animation: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .docDock {
+    bottom: calc(12px + max(8px, env(safe-area-inset-bottom, 0px)));
+  }
+  .docDock button {
+    min-height: 44px;
+    padding: 0 16px;
+  }
+  #viewer:has(.docDock) .viewerText {
+    margin-bottom: 84px;
   }
 }

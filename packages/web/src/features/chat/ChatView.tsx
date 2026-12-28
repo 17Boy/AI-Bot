@@ -7,6 +7,8 @@ import { useChatScroll, useFileIntake } from "./useChatUi";
 import { useMessageNotes } from "./notes/messageNotesStore";
 import { ChatNotesLayer } from "./notes/ChatNotesLayer";
 import { exitNotesMode, openNotesPanel } from "./notes/actions";
+import { sendAllChatNotes } from "./notes/chatNotesSend";
+import { isTouchLayout } from "../notes/noteShared";
 
 export function ChatView() {
   const bot = useAppStore(currentBot) ?? null;
@@ -41,8 +43,16 @@ export function ChatView() {
   );
   const notesPanelOpen = useMessageNotes((s) => (botId ? (s.bots[botId]?.panelOpen ?? false) : false));
   const quickOpen = useMessageNotes((s) => !!s.quick && s.quick.botId === botId);
-  // 底部入口：有草稿且没在看列表/写意见时出现（只是入口，不自动展开列表）
-  const showDock = !!bot && pendingNotes > 0 && !notesPanelOpen && !quickOpen;
+  const peekOpen = useMessageNotes((s) => (botId ? !!s.bots[botId]?.peek : false));
+  const notesSending = useMessageNotes((s) => (botId ? (s.bots[botId]?.sending ?? false) : false));
+  // 底部入口：有待发批注且没在看列表/写意见时出现；手机单条查看层占着底部时让位。
+  // 两个入口分开：「查看批注 (N)」主动打开列表；「发送」一键把全部待发 + 整体回复 + 附件合发，不要求预览或确认。
+  const showDock = !!bot && pendingNotes > 0 && !notesPanelOpen && !quickOpen && !(peekOpen && isTouchLayout());
+  const onNotesSent = () => {
+    follow();
+    if (bot?.hasNewer) void returnToLatest(bot.id);
+    else scrollToBottom();
+  };
 
   return (
     <main className={notesMode ? "notes-mode" : undefined}>
@@ -89,9 +99,16 @@ export function ChatView() {
       </div>
       {bot && showDock && (
         <div className="notesDock" id="notesDock">
-          <span className="notesDockSum">{`已写 ${pendingNotes} 条批注`}</span>
-          <button type="button" className="primary" onClick={() => openNotesPanel(bot.id)}>
-            查看并发送
+          <button type="button" className="secondary notesDockView" onClick={() => openNotesPanel(bot.id)}>
+            {`查看批注 (${pendingNotes})`}
+          </button>
+          <button
+            type="button"
+            className="primary notesDockSend"
+            disabled={notesSending}
+            onClick={() => void sendAllChatNotes(bot, { touch: isTouchLayout(), onSent: onNotesSent })}
+          >
+            发送
           </button>
         </div>
       )}
@@ -106,14 +123,7 @@ export function ChatView() {
         <ChatComposer bot={bot} onBeforeSend={follow} />
       )}
       {bot && (
-        <ChatNotesLayer
-          bot={bot}
-          onSent={() => {
-            follow();
-            if (bot.hasNewer) void returnToLatest(bot.id);
-            else scrollToBottom();
-          }}
-        />
+        <ChatNotesLayer bot={bot} onSent={onNotesSent} />
       )}
     </main>
   );

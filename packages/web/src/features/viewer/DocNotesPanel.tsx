@@ -12,12 +12,12 @@ import { useAppStore } from "../../store/appStore";
 import { Icon } from "../../components/Icon";
 import type { PreviewItem } from "../../types";
 import {
-  NOTES_SEND_MAX,
   isTouchLayout,
   useDocNotes,
   useResolvedNotes,
   type DocNoteView,
 } from "./docNotes";
+import { sendDocNotes, sendDocReplyOnly } from "./docNotesSend";
 import { NoteEditor } from "../notes/NoteEditor";
 import { QuickNoteEditor } from "../notes/QuickNoteEditor";
 import { clearDialogFit, fitDialogToVisualViewport } from "../notes/noteViewport";
@@ -238,11 +238,12 @@ function NoteItem({
       onClick={() => onLocate(note.id)}
     >
       <div className="docNoteHead">
+        <span className="docNum">{number}</span>
         <span className={`docNoteStatus${note.status === "failed" || note.missing ? " bad" : ""}`}>
           {statusOf(note)}
         </span>
         <span className="grow" />
-        {draftActions}
+        {touch && draftActions}
         {note.status === "failed" && (
           <button
             type="button"
@@ -329,11 +330,11 @@ export function DocNotesPanel({
   const sheet = useDocNotes((s) => s.sheet);
   const notes = useResolvedNotes(docKey);
   const closePanel = useDocNotes((s) => s.closePanel);
-  const setStatus = useDocNotes((s) => s.setStatus);
+  const openPanel = useDocNotes((s) => s.openPanel);
   const setActive = useDocNotes((s) => s.setActive);
   const setSheet = useDocNotes((s) => s.setSheet);
-  const sendDocQuote = useAppStore((s) => s.sendDocQuote);
-  const showToast = useAppStore((s) => s.showToast);
+  const replySending = useDocNotes((s) => s.replySending);
+  const peekId = useDocNotes((s) => s.peekId);
   const quick = useDocNotes((s) => s.quick);
   const reply = useDocNotes((s) => s.reply[docKey] ?? "");
   const replyOpen = useDocNotes((s) => !!s.replyOpen[docKey]);
@@ -349,8 +350,6 @@ export function DocNotesPanel({
   const [touch, setTouch] = useState(() => isTouchLayout());
   // 弹层里的输入框聚焦时（软键盘弹起）：弹层升到可视高度，列表让位给输入区
   const [typing, setTyping] = useState(false);
-  // 不选文单独发送整体回复时列表没有 sending 态可挂，单独用本地标记防重复提交
-  const [replySending, setReplySending] = useState(false);
   // 失败后递增，触发列表把失败条目滚入可视区
   const [failTick, setFailTick] = useState(0);
   // 手机清单式列表：长意见按条展开（只影响展示）
@@ -571,70 +570,16 @@ export function DocNotesPanel({
 
   const send = useCallback(
     async (list: DocNoteView[]) => {
-      if (list.some((note) => note.status === "sending") || replySending) return;
-      const text = (useDocNotes.getState().reply[docKey] ?? "").trim();
-      if (!list.length && !text) return;
-      if (list.length > NOTES_SEND_MAX) {
-        showToast(`一次最多发送 ${NOTES_SEND_MAX} 条`);
-        return;
-      }
-      const ids = list.map((note) => note.id);
-      if (ids.length) setStatus(docKey, ids, "sending");
-      else setReplySending(true);
-      try {
-        const messageId = await sendDocQuote(
-          botId,
-          {
-            path: item.path || "",
-            name: item.name || "文档",
-            items: list.map((note) => ({ excerpt: note.excerpt, comment: note.comment })),
-          },
-          text || undefined,
-        );
-        if (ids.length) setStatus(docKey, ids, "sent", messageId);
-        if ((useDocNotes.getState().reply[docKey] ?? "").trim() === text) {
-          setReply(docKey, "");
-          setReplyOpen(docKey, false);
-        }
-        showToast("已发送");
-        // 手机弹层占掉大半屏，发送成功后收起回到原文继续读（桌面固定面板保持打开）
-        if (touch) closePanel();
-      } catch {
-        if (ids.length) {
-          setStatus(docKey, ids, "failed");
-          setFailTick((n) => n + 1);
-        }
-        showToast("发送失败");
-      } finally {
-        setReplySending(false);
-      }
+      const res = await sendDocNotes(botId, docKey, item, list, touch);
+      if (res === "failed") setFailTick((n) => n + 1);
     },
-    [botId, closePanel, docKey, item, replySending, sendDocQuote, setStatus, setReply, setReplyOpen, showToast, touch],
+    [botId, docKey, item, touch],
   );
 
   /** 只发整体回复：不选文、不带批注条目，单独针对整份文档发一条（草稿保留） */
   const sendReplyOnly = useCallback(async () => {
-    const text = (useDocNotes.getState().reply[docKey] ?? "").trim();
-    if (!text || replySending || notes.some((note) => note.status === "sending")) return;
-    setReplySending(true);
-    try {
-      await sendDocQuote(
-        botId,
-        { path: item.path || "", name: item.name || "文档", items: [] },
-        text,
-      );
-      if ((useDocNotes.getState().reply[docKey] ?? "").trim() === text) {
-        setReply(docKey, "");
-        setReplyOpen(docKey, false);
-      }
-      showToast("已发送");
-      if (touch) closePanel();
-    } catch {
-      showToast("发送失败");
-    } finally {
-      setReplySending(false);
-    }
-  }, [botId, closePanel, docKey, item, notes, replySending, sendDocQuote, setReply, setReplyOpen, showToast, touch]);
+    await sendDocReplyOnly(botId, docKey, item, touch);
+  }, [botId, docKey, item, touch]);
 
   const quickOverlay = quickHere ? (
     <QuickNoteEditor
@@ -649,13 +594,39 @@ export function DocNotesPanel({
     />
   ) : null;
 
-  if (!panelOpen) return quickOverlay;
-
+  // 列表只列本次未发（草稿/发送中）与发送失败可重试的批注；已发送的保留原文高亮与历史消息，不再进列表
+  const listedNotes = notes.filter((note) => note.status !== "sent");
   // 待发批注包含草稿与上次失败的条目：失败后主按钮与重试都重发同一批，不会把整体回复单独发出去而丢下失败批注
   const sendableNotes = notes.filter((note) => note.status === "draft" || note.status === "failed");
   const sending = replySending || notes.some((note) => note.status === "sending");
   const replyText = reply.trim();
   const canSend = !sending && (sendableNotes.length > 0 || replyText.length > 0);
+
+  if (!panelOpen) {
+    // 底部入口（列表没开时）：查看批注 (N) 与 发送 分开；一键合发全部待发 + 整体回复，不要求预览或确认。
+    // 手机单条查看层占着底部时让位（与聊天一致）。
+    const showDock = listedNotes.length > 0 && !(!!peekId && touch);
+    return (
+      <>
+        {showDock && (
+          <div className="docDock" id="docDock">
+            <button type="button" className="secondary docDockView" onClick={() => openPanel(docKey)}>
+              {`查看批注 (${listedNotes.length})`}
+            </button>
+            <button
+              type="button"
+              className="primary docDockSend"
+              disabled={sending || !sendableNotes.length}
+              onClick={() => void send(sendableNotes)}
+            >
+              发送
+            </button>
+          </div>
+        )}
+        {quickOverlay}
+      </>
+    );
+  }
 
   // 弹层把手：上滑到近全屏、下滑收起、轻点切换（拖拽中直接写 DOM 高度，松手后按档位吸附）
   const onHandleDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -741,15 +712,15 @@ export function DocNotesPanel({
       )}
       <div className="docNotesHead">
         <strong className={touch ? undefined : "grow"}>批注</strong>
-        {touch && notes.length > 0 && <span className="docCount">{notes.length} 条</span>}
+        {touch && listedNotes.length > 0 && <span className="docCount">{listedNotes.length} 条</span>}
         {touch && <span className="grow" />}
         <button type="button" className="ib" title="收起批注" aria-label="收起批注" onClick={closePanel}>
           <Icon name="x" />
         </button>
       </div>
       <div className="docNotesList" ref={listRef}>
-        {!notes.length && <div className="docNotesEmpty">还没有批注</div>}
-        {notes.map((note, index) => (
+        {!listedNotes.length && <div className="docNotesEmpty">没有待发批注</div>}
+        {listedNotes.map((note, index) => (
           <NoteItem
             key={note.id}
             note={note}
@@ -764,7 +735,7 @@ export function DocNotesPanel({
               // 手机点条目即回到原文看高亮位置，弹层收起；桌面固定面板保持打开
               if (touch) closePanel();
             }}
-            onRetry={() => void send(notes.filter((item) => item.status === "failed"))}
+            onRetry={() => void send(notes.filter((n) => n.status === "failed"))}
             touch={touch}
           />
         ))}

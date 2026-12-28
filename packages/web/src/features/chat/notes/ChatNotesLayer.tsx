@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -9,6 +10,7 @@ import { flushSync } from "react-dom";
 import type { Bot } from "../../../types";
 import type { MenuAnchor } from "../../../components/ActionMenu";
 import { Icon } from "../../../components/Icon";
+import { NotePeek } from "../../notes/NotePeek";
 import { QuickNoteEditor } from "../../notes/QuickNoteEditor";
 import { EXCERPT_MAX_CHARS, NOTES_SEND_MAX, isTouchLayout } from "../../notes/noteShared";
 import { useAppStore } from "../../../store/appStore";
@@ -16,9 +18,11 @@ import { isAnnotatableMessage } from "./annotatable";
 import { captureMessageRange } from "./noteText";
 import {
   EMPTY_BOT_STATE,
+  orderNotes,
   useMessageNotes,
+  type OrderedNote,
 } from "./messageNotesStore";
-import { closeNotesPanel, exitNotesMode } from "./actions";
+import { closeNotesPanel, exitNotesMode, findMarkForNote } from "./actions";
 import { ChatNotesPanel } from "./ChatNotesPanel";
 
 /** 移动端系统选区拖柄的避让高度与系统选字菜单带（不盖住拖柄和菜单） */
@@ -50,12 +54,23 @@ function hostMain(el: HTMLElement | null): HTMLElement | null {
  * - 选区悬浮条「复制｜批注」：桌面贴选区（上下翻转），移动优先底部停靠并避让选区/拖柄/系统菜单，
  *   放不下就不出入口（由批注模式条提示），不牺牲系统长按选字；
  * - 就近编辑器：桌面贴选区，移动贴键盘上沿（常驻取消/完成）；
- * - 批注列表：桌面右侧栏，移动底部弹层（按需出现，由顶栏角标/原文角标/底部入口打开）。
+ * - 单条查看层：点原文高亮/角标/就地批注条直接弹出这一条的原文与意见，可编辑、删除（不先打开列表）；
+ * - 批注列表：桌面右侧栏，移动底部弹层（只在主动点「查看批注 (N)」或顶栏/气泡入口时打开）。
  */
 export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }) {
   const botId = bot.id;
   const quick = useMessageNotes((s) => (s.quick && s.quick.botId === botId ? s.quick : null));
   const panelOpen = useMessageNotes((s) => s.bots[botId]?.panelOpen ?? false);
+  const peek = useMessageNotes((s) => s.bots[botId]?.peek ?? null);
+  const notesAll = useMessageNotes((s) => s.bots[botId]?.notes ?? EMPTY_BOT_STATE.notes);
+  const orderedNotes = useMemo(() => orderNotes(notesAll, bot.messages), [notesAll, bot.messages]);
+  const peekList = peek
+    ? peek.ids
+        .map((id) => orderedNotes.find((n) => n.id === id))
+        .filter((n): n is OrderedNote => !!n)
+    : [];
+  const peekNote = peek ? (peekList[Math.min(peek.index, Math.max(0, peekList.length - 1))] ?? null) : null;
+  const [peekAnchor, setPeekAnchor] = useState<MenuAnchor | null>(null);
   const [touch, setTouch] = useState(isTouchLayout);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [barStyle, setBarStyle] = useState<{ top: number; left: number; dock: boolean } | null>(null);
@@ -440,6 +455,42 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
   }, [quick, touch]);
   useEffect(() => () => cancelAnimationFrame(restoreRaf.current), []);
 
+  // 单条查看层跟着高亮走：滚动消息流时更新锚点，滚出可视区就收起（桌面贴高亮用，触屏贴底部不看锚点）
+  const peekId = peekNote?.id ?? null;
+  useEffect(() => {
+    if (!peekId) {
+      setPeekAnchor(null);
+      return;
+    }
+    const log = document.getElementById("log");
+    const measure = () => {
+      const el = findMarkForNote(peekId);
+      if (!el || !log) return;
+      const r = el.getBoundingClientRect();
+      const lr = log.getBoundingClientRect();
+      if (r.bottom < lr.top + 4 || r.top > lr.bottom - 4) {
+        useMessageNotes.getState().closePeek(botId);
+        return;
+      }
+      setPeekAnchor({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    };
+    measure();
+    let raf = 0;
+    const on = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    };
+    log?.addEventListener("scroll", on, { passive: true });
+    window.addEventListener("resize", on);
+    window.visualViewport?.addEventListener("resize", on);
+    return () => {
+      cancelAnimationFrame(raf);
+      log?.removeEventListener("scroll", on);
+      window.removeEventListener("resize", on);
+      window.visualViewport?.removeEventListener("resize", on);
+    };
+  }, [peekId, botId]);
+
   // 文批注模式/面板/编辑器打开时 Esc 逐层收起（优先于 App 的全局 Esc，弹窗确认时不拦截）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -450,6 +501,8 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
       if (st.quick && st.quick.botId === botId) {
         (document.activeElement as HTMLElement | null)?.blur?.();
         st.cancelQuick();
+      } else if (cur.peek) {
+        st.closePeek(botId);
       } else if (cur.editing) {
         st.cancelEditing(botId);
       } else if (cur.panelOpen) {
@@ -522,6 +575,50 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
           touch={touch}
           anchor={touch ? null : quick.anchor}
           className="notesQuick"
+        />
+      )}
+      {peekNote && (
+        <NotePeek
+          key={peekNote.id}
+          excerpt={peekNote.excerpt}
+          comment={peekNote.comment}
+          statusLabel={
+            peekNote.number > 0
+              ? peekNote.status === "failed"
+                ? "发送失败"
+                : peekNote.status === "sending"
+                  ? "正在发送"
+                  : ""
+              : "已发送"
+          }
+          failed={peekNote.status === "failed"}
+          editable={peekNote.status === "draft" || peekNote.status === "failed"}
+          tabs={
+            peekList.length > 1
+              ? peekList.map((n) => ({ id: n.id, label: n.number > 0 ? String(n.number) : "已发" }))
+              : undefined
+          }
+          tabId={peekNote.id}
+          onTab={(id) => {
+            const i = peekList.findIndex((n) => n.id === id);
+            if (i >= 0) useMessageNotes.getState().setPeekIndex(botId, i);
+          }}
+          onSave={(value) => useMessageNotes.getState().setComment(botId, peekNote.id, value)}
+          onDelete={() =>
+            useAppStore
+              .getState()
+              .confirmDelete(
+                "删除批注",
+                "删除后不可恢复",
+                () => useMessageNotes.getState().removeNote(botId, peekNote.id),
+                "删除",
+                true,
+              )
+          }
+          onClose={() => useMessageNotes.getState().closePeek(botId)}
+          dialog={touch ? null : hostMain(layerRef.current)}
+          touch={touch}
+          anchor={touch ? null : peekAnchor}
         />
       )}
       {panelOpen && <ChatNotesPanel bot={bot} touch={touch} onSent={onSent} />}

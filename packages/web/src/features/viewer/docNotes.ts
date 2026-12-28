@@ -82,9 +82,18 @@ interface DocNotesState {
   /** 移动端弹层当前高度（px）；桌面为 0 */
   sheetPx: number;
   sheet: DocSheet;
+  /** 点原文高亮直接弹出的单条查看层（不打开列表，不占右侧栏） */
+  peekId: string | null;
+  /** 只发整体回复（不选文）的发送中标记：防重复提交 */
+  replySending: boolean;
 
   openPanel: (key: string) => void;
   closePanel: () => void;
+  openPeek: (id: string) => void;
+  closePeek: () => void;
+  /** 单条查看层里保存意见（草稿与失败可改；历史整篇意见没有原文时不能为空） */
+  setComment: (key: string, id: string, comment: string) => void;
+  setReplySending: (sending: boolean) => void;
   /** 选文后打开轻量批注编辑器（不打开列表面板） */
   openQuick: (key: string, draft: DocDraft, anchor?: DocQuick["anchor"]) => void;
   setQuickComment: (comment: string) => void;
@@ -99,7 +108,8 @@ interface DocNotesState {
   saveEditing: (latest?: string) => void;
   removeNote: (key: string, id: string) => void;
   setStatus: (key: string, ids: string[], status: DocNoteStatus, messageId?: string) => void;
-  setActive: (id: string | null, source: "doc" | "list") => void;
+  /** source=peek 只记当前条不改滚动（点高亮弹单条查看层时用） */
+  setActive: (id: string | null, source: "doc" | "list" | "peek") => void;
   setMissing: (missing: Record<string, boolean>) => void;
   setSheet: (sheet: DocSheet) => void;
   setSheetPx: (px: number) => void;
@@ -130,11 +140,14 @@ export const useDocNotes = create<DocNotesState>()(
     missing: {},
     sheetPx: 0,
     sheet: "half",
+    peekId: null,
+    replySending: false,
 
     openPanel: () =>
       set((s) => {
         s.panelOpen = true;
         s.editing = null;
+        s.peekId = null;
         // 主动打开管理面板时收起轻量编辑器（不同时占屏）
         s.quick = null;
       }),
@@ -143,11 +156,32 @@ export const useDocNotes = create<DocNotesState>()(
         s.panelOpen = false;
         s.editing = null;
       }),
+    openPeek: (id) =>
+      set((s) => {
+        s.peekId = id;
+      }),
+    closePeek: () =>
+      set((s) => {
+        s.peekId = null;
+      }),
+    setComment: (key, id, comment) =>
+      set((s) => {
+        const note = s.notes[key]?.find((item) => item.id === id);
+        if (!note || note.status === "sent" || note.status === "sending") return;
+        const text = comment.trim();
+        if (!note.excerpt && !text) return;
+        note.comment = text;
+      }),
+    setReplySending: (sending) =>
+      set((s) => {
+        s.replySending = sending;
+      }),
     openQuick: (key, draft, anchor) =>
       set((s) => {
-        // 轻量编辑器独立出现：收起管理面板（若开着），不新建列表
+        // 轻量编辑器独立出现：收起管理面板与单条查看层（若开着），不新建列表
         s.panelOpen = false;
         s.editing = null;
+        s.peekId = null;
         const prev =
           s.quick &&
           s.quick.key === key &&
@@ -174,6 +208,7 @@ export const useDocNotes = create<DocNotesState>()(
         else list.splice(at, 0, note);
         s.notes[key] = list;
         s.quick = null;
+        s.peekId = null;
         s.activeId = note.id;
       }),
     setReply: (key, text) =>
@@ -217,6 +252,7 @@ export const useDocNotes = create<DocNotesState>()(
         s.notes[key] = list.filter((item) => item.id !== id);
         if (s.activeId === id) s.activeId = null;
         if (s.editing?.id === id) s.editing = null;
+        if (s.peekId === id) s.peekId = null;
       }),
     setStatus: (key, ids, status, messageId) =>
       set((s) => {
@@ -227,13 +263,15 @@ export const useDocNotes = create<DocNotesState>()(
           note.status = status;
           if (messageId) note.messageId = messageId;
         }
+        // 发送成功后该条从待发列表移除，正打开的单条查看层一并收起
+        if (status === "sent" && s.peekId && ids.includes(s.peekId)) s.peekId = null;
       }),
     setActive: (id, source) =>
       set((s) => {
         if (s.activeId === id) return;
         s.activeId = id;
         if (source === "doc") s.docTick += 1;
-        else s.listTick += 1;
+        else if (source === "list") s.listTick += 1;
       }),
     setMissing: (missing) =>
       set((s) => {
@@ -254,6 +292,8 @@ export const useDocNotes = create<DocNotesState>()(
         if (s.quick && s.quick.key !== key) s.quick = null;
         if (s.editing && s.editing.key !== key) s.editing = null;
         s.activeId = null;
+        s.peekId = null;
+        s.replySending = false;
         s.missing = {};
       }),
   })),

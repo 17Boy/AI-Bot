@@ -20,7 +20,7 @@ import { isAnnotatableMessage } from "./notes/annotatable";
 import { MessageNotesBlock } from "./notes/MessageNotesBlock";
 import { clearNoteMarks, wrapMessageMarks } from "./notes/noteText";
 import { focusChatNote } from "./notes/actions";
-import { NOTE_STATUS_TEXT, type OrderedNote } from "./notes/messageNotesStore";
+import { EMPTY_BOT_STATE, orderNotes, type OrderedNote, useMessageNotes } from "./notes/messageNotesStore";
 import { buildIndex } from "../viewer/docText";
 import { isTouchLayout } from "../notes/noteShared";
 import { formatDateTime, isTextFileName, plainText } from "../../lib/utils";
@@ -1052,7 +1052,8 @@ export function MessageItem({
       else mark.removeAttribute("data-active");
     }
   }, [activeNoteId, m.text, noteItems]);
-  // 点原文高亮：打开批注列表并定位到该条（正在拖选时不算点击）
+  // 点原文高亮或角标：列表开着时在列表里定位该条；列表没开时直接弹出该条查看/编辑/删除（不先打开列表）。
+  // 同一处高亮被多条批注覆盖时按序号排（待发在前），弹层里可切换。正在拖选时不算点击。
   const onBubbleClick = (e: MouseEvent<HTMLDivElement>) => {
     const bubble = e.currentTarget;
     const target = e.target as HTMLElement;
@@ -1060,8 +1061,21 @@ export function MessageItem({
     if (!mark || !bubble.contains(mark)) return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.anchorNode && bubble.contains(sel.anchorNode)) return;
-    const first = mark.dataset.notes?.split(",")[0];
-    if (first) focusChatNote(bot.id, first, { openPanel: true });
+    const all = (mark.dataset.notes ?? "").split(",").filter(Boolean);
+    if (!all.length) return;
+    const bs = useMessageNotes.getState().bots[bot.id] ?? EMPTY_BOT_STATE;
+    const ranked = orderNotes(bs.notes, bot.messages);
+    const pending = ranked
+      .filter((n) => n.number > 0 && all.includes(n.id))
+      .map((n) => n.id);
+    const sent = all.filter((id) => !pending.includes(id));
+    const ids = [...pending, ...sent];
+    if (bs.panelOpen) {
+      focusChatNote(bot.id, ids[0]);
+      return;
+    }
+    focusChatNote(bot.id, ids[0]);
+    useMessageNotes.getState().openPeek(bot.id, ids, 0);
   };
   // 并入前一条图集的消息：只留一个零高度节点，供跳转定位与数据索引，不显示内容
   if (album.role === "member")
@@ -1150,42 +1164,6 @@ export function MessageItem({
                 {chat && tools}
               </div>
             </div>
-            {noteItems.length > 0 && !peerMessage && (
-              <>
-                <div className="notesIn">
-                  {noteItems.map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      className="inote"
-                      data-note={n.id}
-                      data-status={n.status}
-                      data-active={activeNoteId === n.id ? "" : undefined}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        focusChatNote(bot.id, n.id, { openPanel: true });
-                      }}
-                    >
-                      <span className="n">{n.number}</span>
-                      <span className={`txt${n.comment ? "" : " none"}`}>
-                        {n.comment || "只选了原文，未写意见"}
-                      </span>
-                      <span className="st">{NOTE_STATUS_TEXT[n.status]}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="notesFoot">
-                  <button
-                    type="button"
-                    className="notesChip"
-                    onClick={() => focusChatNote(bot.id, noteItems[0].id, { openPanel: true })}
-                  >
-                    <Icon name="pencil" />
-                    <span>{`${noteItems.length} 条批注`}</span>
-                  </button>
-                </div>
-              </>
-            )}
             {m.truncated && (
               <div className="truncatedNote">输出被截断，内容不完整</div>
             )}

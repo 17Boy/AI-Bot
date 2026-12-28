@@ -25,8 +25,8 @@ const QUOTE_PREVIEW_MAX = 200;
 const LONG_PRESS_MS = 500;
 /** 按住期间位移超过该距离（px）即视为滚动或拖选，取消长按 */
 const PRESS_SLOP = 10;
-/** 批注界面元素：不参与消息长按/右键菜单（原文高亮 mark 除外，它仍是消息正文） */
-const ANS_PICK_IGNORE = ".notesIn, .notesFoot, .notesChip, .notesSelbar, .notesPanel, .notesQuick";
+/** 批注界面元素（悬浮条/编辑器/列表/单条查看层）：不参与消息长按/右键菜单（原文高亮 mark 除外，它仍是消息正文） */
+const ANS_PICK_IGNORE = ".notesSelbar, .notesPanel, .notesQuick, .notePeek";
 
 export interface MessageMenuAnchor {
   left: number;

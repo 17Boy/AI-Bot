@@ -89,13 +89,15 @@ function ViewerDialog() {
       audioRef.current?.pause();
       // 关闭查看器时收起批注面板与轻量编辑器（草稿保留在内存里）
       useDocNotes.getState().closePanel();
+      useDocNotes.getState().closePeek();
       useDocNotes.getState().cancelQuick();
     };
   }, []);
 
-  // 切换文档：面板回到收起的默认状态
+  // 切换文档：面板与单条查看层回到收起的默认状态
   useEffect(() => {
     useDocNotes.getState().closePanel();
+    useDocNotes.getState().closePeek();
   }, [noteKey]);
 
   useEffect(() => {

@@ -57,6 +57,8 @@ export interface ChatNotesBotState {
   selBlocked: boolean;
   sending: boolean;
   editing: { id: string; comment: string } | null;
+  /** 点原文高亮/编号/就地批注条弹出的单条查看编辑层：同一处高亮可覆盖多条（按 ids 切换） */
+  peek: { ids: string[]; index: number } | null;
   lastAttempt?: { sig: string; requestId: string };
 }
 
@@ -81,6 +83,7 @@ export const emptyBotState = (): ChatNotesBotState => ({
   selBlocked: false,
   sending: false,
   editing: null,
+  peek: null,
 });
 
 /** 稳定引用：没改过的 bot 使用同一空状态，避免选择器每次返回新对象 */
@@ -101,6 +104,12 @@ interface MessageNotesState {
   /** 轻量编辑器点「完成」：加入草稿并收起编辑器，列表保持原来的状态 */
   addQuickDraft: (comment: string) => string | null;
   setActive: (botId: string, id: string | null) => void;
+  /** 直接查看某一条（高亮/编号/就地批注条）：不打开列表 */
+  openPeek: (botId: string, ids: string[], index?: number) => void;
+  setPeekIndex: (botId: string, index: number) => void;
+  closePeek: (botId: string) => void;
+  /** 单条查看层里保存意见（草稿与失败可改） */
+  setComment: (botId: string, id: string, comment: string) => void;
   setPanelOpen: (botId: string, open: boolean) => void;
   togglePanel: (botId: string) => void;
   setSheet: (botId: string, sheet: "half" | "full") => void;
@@ -124,16 +133,21 @@ interface MessageNotesState {
   restoreAttempt: (botId: string, sent: { ids: string[]; text: string }) => void;
 }
 
-/** 按消息在窗口中的先后 + 原文偏移 + 加入顺序排序并编号 */
+/**
+ * 按消息在窗口中的先后 + 原文偏移 + 加入顺序排序并编号。
+ * 只给待发（草稿/发送中/失败）的批注编号 1..N，已发送的编号为 0（不再进列表、不显示编号角标）；
+ * 发送成功后待发编号从 1 重新连续，列表、原文角标与单条切换的序号始终一致。
+ */
 export function orderNotes(notes: MessageNoteDraft[], messages: MessageView[] = []): OrderedNote[] {
   const order = new Map(messages.map((m, i) => [m.id, i]));
+  let seq = 0;
   return [...notes]
     .sort((a, b) => {
       const ia = order.get(a.messageId) ?? Number.MAX_SAFE_INTEGER;
       const ib = order.get(b.messageId) ?? Number.MAX_SAFE_INTEGER;
       return ia - ib || a.start - b.start || a.seq - b.seq;
     })
-    .map((note, i) => ({ ...note, number: i + 1 }));
+    .map((note) => ({ ...note, number: note.status === "sent" ? 0 : ++seq }));
 }
 
 export const pendingNotes = (notes: MessageNoteDraft[]) =>
@@ -154,7 +168,7 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
       const cur = s.bots[input.botId] ?? EMPTY_BOT_STATE;
       return {
         quick: { ...input, comment: "" },
-        bots: { ...s.bots, [input.botId]: { ...cur, panelOpen: false, editing: null } },
+        bots: { ...s.bots, [input.botId]: { ...cur, panelOpen: false, editing: null, peek: null } },
       };
     }),
   setQuickComment: (comment) =>
@@ -183,19 +197,46 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
         quick: null,
         bots: {
           ...s.bots,
-          [q.botId]: { ...cur, notes: [...cur.notes, note], activeId: id },
+          [q.botId]: { ...cur, notes: [...cur.notes, note], activeId: id, peek: null },
         },
       }),
       id
     );
   },
   setActive: (botId, id) => get().patchBot(botId, { activeId: id }),
+  openPeek: (botId, ids, index = 0) => {
+    if (!ids.length) return;
+    const i = Math.max(0, Math.min(index, ids.length - 1));
+    get().patchBot(botId, { peek: { ids, index: i }, activeId: ids[i] });
+  },
+  setPeekIndex: (botId, index) => {
+    const peek = get().bots[botId]?.peek;
+    if (!peek) return;
+    const i = Math.max(0, Math.min(index, peek.ids.length - 1));
+    get().patchBot(botId, { peek: { ids: peek.ids, index: i }, activeId: peek.ids[i] ?? null });
+  },
+  closePeek: (botId) => {
+    const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
+    if (!cur.peek) return;
+    const activeInPeek = !!cur.activeId && cur.peek.ids.includes(cur.activeId);
+    get().patchBot(botId, { peek: null, ...(activeInPeek ? { activeId: null } : {}) });
+  },
+  setComment: (botId, id, comment) => {
+    const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
+    get().patchBot(botId, {
+      notes: cur.notes.map((n) =>
+        n.id === id && (n.status === "draft" || n.status === "failed")
+          ? { ...n, comment: comment.trim() }
+          : n,
+      ),
+    });
+  },
   setPanelOpen: (botId, open) =>
     get().patchBot(botId, {
       panelOpen: open,
       editing: open ? (get().bots[botId]?.editing ?? null) : null,
-      // 新打开时清掉上次的当前条，列表从第一条开始显示（定位某条仍走 openNotesPanel 带 id）
-      ...(open ? { sheet: "half" as const, activeId: null } : {}),
+      // 新打开时清掉上次的当前条并收起单条查看层，列表从第一条开始显示（定位某条仍走 openNotesPanel 带 id）
+      ...(open ? { sheet: "half" as const, activeId: null, peek: null } : {}),
     }),
   togglePanel: (botId) => {
     const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
@@ -233,10 +274,16 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
   },
   removeNote: (botId, id) => {
     const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
+    let peek = cur.peek;
+    if (peek && peek.ids.includes(id)) {
+      const ids = peek.ids.filter((x) => x !== id);
+      peek = ids.length ? { ids, index: Math.min(peek.index, ids.length - 1) } : null;
+    }
     get().patchBot(botId, {
       notes: cur.notes.filter((n) => n.id !== id),
       editing: cur.editing?.id === id ? null : cur.editing,
       activeId: cur.activeId === id ? null : cur.activeId,
+      ...(peek !== cur.peek ? { peek } : {}),
     });
   },
   setReply: (botId, text) => get().patchBot(botId, { reply: text }),
@@ -273,6 +320,8 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
       lastAttempt: undefined,
       activeId: null,
       editing: null,
+      // 单条查看层指向本次发送的条目时一并收起（已发送不再可编辑）
+      peek: cur.peek && cur.peek.ids.some((id) => ids.has(id)) ? null : cur.peek,
       // 手机：发送成功即收起弹层并退出批注模式，回到普通聊天（桌面固定面板保持打开，无批注模式）
       ...(sent.touch ? { panelOpen: false, mode: false } : {}),
     });

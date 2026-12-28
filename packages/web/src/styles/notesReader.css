@@ -154,6 +154,43 @@ main.notes-mode #composer {
   color: var(--muted);
   font-size: 13px;
 }
+/* 底部入口拆成「查看批注 (N)」与「发送」两个独立按钮：查看只开列表，发送直接合发全部待发 + 整体回复 */
+.notesDock {
+  padding: 4px;
+  gap: 4px;
+}
+.notesDock button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.notesDock .notesDockView {
+  background: transparent;
+  color: var(--ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .notesDock .notesDockView:hover {
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+  }
+}
+.notesDock .notesDockView:active {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.notesDock .notesDockSend {
+  padding: 0 18px;
+  background: var(--accent);
+  color: #181521;
+}
+.notesDock .notesDockSend:disabled {
+  opacity: 0.5;
+}
 
 /* ---------- 顶栏批注入口 ---------- */
 .notesEntry {
@@ -238,117 +275,6 @@ mark.mk[data-active] {
 /* 消息正文包装：不改变原有排版的纯块级容器（重渲染时被 memo 保住） */
 .msgBody {
   min-width: 0;
-}
-
-/* ---------- 就地批注条：挂在原文气泡下方（列表之外也能看到已写什么） ---------- */
-.notesIn {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-  margin-top: 8px;
-}
-article.out .notesIn {
-  align-items: flex-end;
-}
-.inote {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  width: 100%;
-  padding: 6px 9px;
-  border-left: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
-  border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
-  text-align: left;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: normal;
-  -webkit-user-select: none;
-  user-select: none;
-  touch-action: manipulation;
-}
-.inote .n {
-  flex: none;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #181521;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
-}
-.inote .txt {
-  flex: 1;
-  min-width: 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.inote .txt.none {
-  color: var(--muted);
-}
-.inote .st {
-  flex: none;
-  color: var(--muted);
-  font-size: 11px;
-}
-.inote[data-status="failed"] {
-  border-left-color: var(--red);
-}
-.inote[data-status="failed"] .n {
-  background: var(--red);
-}
-.inote[data-active] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-.inote[data-flash] {
-  animation: notesInoteFlash 1.6s ease-out;
-}
-@keyframes notesInoteFlash {
-  0%,
-  40% {
-    background: color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-  100% {
-    background: color-mix(in srgb, var(--ink) 5%, transparent);
-  }
-}
-
-/* 气泡下的「N 条批注」入口（列表仅主动查看） */
-.notesFoot {
-  display: flex;
-  margin-top: 6px;
-}
-article.out .notesFoot {
-  justify-content: flex-end;
-}
-.notesChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  -webkit-user-select: none;
-  user-select: none;
-  touch-action: manipulation;
-}
-.notesChip svg {
-  width: 13px;
-  height: 13px;
 }
 
 /* ---------- 轻量编辑器：顶部原文可展开、输入自增、取消/完成吸底常驻 ---------- */
@@ -943,10 +869,6 @@ main:has(> .notesLayer > .notesPanel:not(.notesSheet)) .notesDock {
     min-height: 36px;
     padding: 2px 12px;
   }
-  .notesChip {
-    min-height: 32px;
-    padding: 4px 11px;
-  }
   .noteQuick .qfoot button {
     min-height: 44px;
     padding: 4px 20px;
@@ -1071,7 +993,277 @@ main:has(> .notesLayer > .notesPanel:not(.notesSheet)) .notesDock {
   .notesSelbar {
     animation: none;
   }
-  .inote[data-flash] {
-    animation: none;
+}
+
+/* ---------- 单条批注弹层（聊天与文档共用）：点高亮/编号直接查看、编辑、删除该条 ---------- */
+.notePeek {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100% - 16px));
+  max-height: min(64vh, 440px);
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 14px 40px #000a;
+  font-size: 13px;
+  line-height: 1.55;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: notePeekIn 0.14s ease-out;
+}
+@keyframes notePeekIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.notePeek.bad {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--stroke));
+}
+.notePeek .pkX {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 30px;
+  height: 30px;
+  z-index: 1;
+  background: transparent;
+}
+.pkBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 12px 14px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pkTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-right: 28px;
+}
+.pkTab {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  touch-action: manipulation;
+}
+.pkTab.on {
+  border-color: transparent;
+  background: var(--accent);
+  color: #181521;
+}
+.pkEx {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  padding-right: 26px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pkEx.open {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+.pkEx.pkWhole {
+  cursor: default;
+  font-style: normal;
+}
+.notePeek textarea {
+  width: 100%;
+  min-height: 76px;
+  max-height: 160px;
+  padding: 8px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.notePeek textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.pkComment {
+  padding-right: 4px;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.pkComment.none {
+  color: var(--muted);
+  font-size: 13px;
+}
+.pkReply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.pkReplyText {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.pkLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.pkLinks .quiet {
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.pkFoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 10px 8px 14px;
+  border-top: 1px solid var(--line);
+}
+.pkFoot .grow {
+  flex: 1;
+}
+.pkStatus {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.pkStatus.bad {
+  color: var(--red);
+}
+.pkFoot button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.pkFoot .pkDel {
+  border: 0;
+  background: transparent;
+  color: var(--red);
+  padding: 0 8px;
+}
+/* 触屏：贴底弹出，键盘弹起时由组件把 bottom 抬到键盘上沿 */
+.notePeek.touch {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: calc(8px + max(8px, env(safe-area-inset-bottom, 0px)));
+  width: auto;
+  max-height: min(72vh, 480px);
+  border-radius: 16px;
+  z-index: 100;
+  box-shadow: 0 -10px 40px #000b;
+  animation: notePeekUp 0.18s ease-out;
+}
+@keyframes notePeekUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.notePeek.touch.kb-open {
+  max-height: min(52vh, 340px);
+}
+.notePeek.touch .pkX {
+  width: 44px;
+  height: 44px;
+  top: 0;
+  right: 0;
+}
+.notePeek.touch .pkBody {
+  padding: 14px 14px 10px;
+}
+.notePeek.touch .pkTabs {
+  gap: 6px;
+  padding-right: 44px;
+}
+.notePeek.touch .pkTab {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+.notePeek.touch .pkEx {
+  min-height: 20px;
+  padding-right: 44px;
+  font-size: 13px;
+}
+.notePeek.touch textarea {
+  min-height: 88px;
+  font-size: 16px;
+}
+.notePeek.touch .pkComment {
+  font-size: 15px;
+}
+.notePeek.touch .pkLinks {
+  gap: 0 16px;
+}
+.notePeek.touch .pkLinks .quiet {
+  min-height: 44px;
+  font-size: 13.5px;
+}
+.notePeek.touch .pkFoot {
+  padding: 8px 10px 8px 14px;
+  gap: 8px;
+}
+.notePeek.touch .pkFoot button {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14.5px;
+}
+.notePeek.touch .pkFoot .pkDel {
+  padding: 0 12px;
+}
+@media (max-width: 720px) {
+  .notesDock button {
+    min-height: 44px;
+    padding: 0 16px;
   }
 }

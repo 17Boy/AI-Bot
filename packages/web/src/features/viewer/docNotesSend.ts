@@ -1,0 +1,99 @@
+/**
+ * 文档批注的发送动作（列表面板与底部「发送」共用）：
+ * sendDocNotes 把待发（草稿 + 上次失败）+ 整体回复合成一条 docQuote 消息；
+ * list 为空时整体回复单独针对整份文档发送（docQuote.items = []）。
+ * 发送前同步置「发送中」（条目 sending / 整体回复 replySending），连点不会重复提交。
+ */
+import { useAppStore } from "../../store/appStore";
+import type { PreviewItem } from "../../types";
+import { NOTES_SEND_MAX } from "../notes/noteShared";
+import { useDocNotes, type DocNoteView } from "./docNotes";
+
+const toast = (msg: string) => useAppStore.getState().showToast(msg);
+
+export type DocNotesSendResult = "sent" | "failed" | "skipped";
+
+export async function sendDocNotes(
+  botId: string,
+  docKey: string,
+  item: PreviewItem,
+  list: DocNoteView[],
+  touch: boolean,
+): Promise<DocNotesSendResult> {
+  const store = useDocNotes.getState();
+  const all = store.notes[docKey] ?? [];
+  if (store.replySending || all.some((note) => note.status === "sending")) return "skipped";
+  const text = (store.reply[docKey] ?? "").trim();
+  if (!list.length && !text) return "skipped";
+  if (list.length > NOTES_SEND_MAX) {
+    toast(`一次最多发送 ${NOTES_SEND_MAX} 条`);
+    return "skipped";
+  }
+  const ids = list.map((note) => note.id);
+  if (ids.length) useDocNotes.getState().setStatus(docKey, ids, "sending");
+  else useDocNotes.getState().setReplySending(true);
+  try {
+    const messageId = await useAppStore.getState().sendDocQuote(
+      botId,
+      {
+        path: item.path || "",
+        name: item.name || "文档",
+        items: list.map((note) => ({ excerpt: note.excerpt, comment: note.comment })),
+      },
+      text || undefined,
+    );
+    if (ids.length) useDocNotes.getState().setStatus(docKey, ids, "sent", messageId);
+    if ((useDocNotes.getState().reply[docKey] ?? "").trim() === text) {
+      useDocNotes.getState().setReply(docKey, "");
+      useDocNotes.getState().setReplyOpen(docKey, false);
+    }
+    toast("已发送");
+    // 手机弹层占掉大半屏，发送成功后收起回到原文继续读（桌面固定面板保持打开）
+    if (touch) useDocNotes.getState().closePanel();
+    return "sent";
+  } catch {
+    if (ids.length) useDocNotes.getState().setStatus(docKey, ids, "failed");
+    toast("发送失败");
+    return "failed";
+  } finally {
+    useDocNotes.getState().setReplySending(false);
+  }
+}
+
+/** 只发整体回复：不选文、不带批注条目，单独针对整份文档发一条（草稿保留） */
+export async function sendDocReplyOnly(
+  botId: string,
+  docKey: string,
+  item: PreviewItem,
+  touch: boolean,
+): Promise<DocNotesSendResult> {
+  const store = useDocNotes.getState();
+  const all = store.notes[docKey] ?? [];
+  if (store.replySending || all.some((note) => note.status === "sending")) return "skipped";
+  const text = (store.reply[docKey] ?? "").trim();
+  if (!text) return "skipped";
+  useDocNotes.getState().setReplySending(true);
+  try {
+    await useAppStore.getState().sendDocQuote(
+      botId,
+      {
+        path: item.path || "",
+        name: item.name || "文档",
+        items: [],
+      },
+      text,
+    );
+    if ((useDocNotes.getState().reply[docKey] ?? "").trim() === text) {
+      useDocNotes.getState().setReply(docKey, "");
+      useDocNotes.getState().setReplyOpen(docKey, false);
+    }
+    toast("已发送");
+    if (touch) useDocNotes.getState().closePanel();
+    return "sent";
+  } catch {
+    toast("发送失败");
+    return "failed";
+  } finally {
+    useDocNotes.getState().setReplySending(false);
+  }
+}

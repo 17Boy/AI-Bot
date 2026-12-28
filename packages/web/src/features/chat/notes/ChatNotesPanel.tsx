@@ -10,13 +10,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useAppStore } from "../../../store/appStore";
-import * as api from "../../../api/client";
-import { errorText, locateBot, serverRef } from "../../../store/helpers";
 import { Icon } from "../../../components/Icon";
 import { submitOnEnter } from "../../notes/NoteEditor";
-import { COMMENT_MAX_CHARS, NOTES_SEND_MAX } from "../../notes/noteShared";
-import { uid } from "../../../lib/utils";
-import type { Bot, DraftFile, MessageNoteItem } from "../../../types";
+import { COMMENT_MAX_CHARS } from "../../notes/noteShared";
+import type { Bot, DraftFile } from "../../../types";
 import {
   EMPTY_BOT_STATE,
   orderNotes,
@@ -24,6 +21,7 @@ import {
   useMessageNotes,
 } from "./messageNotesStore";
 import { focusChatNote } from "./actions";
+import { sendAllChatNotes, sendChatReplyOnly } from "./chatNotesSend";
 
 const STATUS_TEXT: Record<string, string> = {
   draft: "草稿",
@@ -38,18 +36,6 @@ function autosize(el: HTMLTextAreaElement | null, max = 120): void {
   el.style.height = `${Math.min(el.scrollHeight, max)}px`;
 }
 
-/** 服务端是否支持消息批注：每次发送前按 /api/health 的 features 判定（旧服拦截并保留草稿） */
-export async function notesSupported(botId: string): Promise<boolean> {
-  const loc = locateBot(useAppStore.getState(), botId);
-  if (!loc) return false;
-  try {
-    const health = await api.getServerHealth(serverRef(loc.server));
-    return Array.isArray(health.features) && health.features.includes("messageNotes");
-  } catch {
-    return false;
-  }
-}
-
 export function ChatNotesPanel({
   bot,
   touch,
@@ -62,8 +48,6 @@ export function ChatNotesPanel({
   const botId = bot.id;
   const st = useMessageNotes((s) => s.bots[botId] ?? EMPTY_BOT_STATE);
   const confirmDelete = useAppStore((s) => s.confirmDelete);
-  const showToast = useAppStore((s) => s.showToast);
-  const sendMessageNotes = useAppStore((s) => s.sendMessageNotes);
   const asideRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -73,16 +57,15 @@ export function ChatNotesPanel({
   const [typing, setTyping] = useState(false);
   // 手机清单式列表：长意见按条展开（只影响展示，不写状态）
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  // 只发回复（不带批注）用本地标记防重复点击
-  const [replySending, setReplySending] = useState(false);
   // 发送失败后把失败条目滚进可视区，保证手机列表里能直接看到「发送失败」提示
   const [failTick, setFailTick] = useState(0);
   const blurTimer = useRef<number | undefined>(undefined);
   const dragRef = useRef<{ y: number; h: number; moved: boolean } | null>(null);
 
   const ordered = orderNotes(st.notes, bot.messages);
-  const pending = pendingNotes(st.notes);
-  const count = pending.length;
+  // 列表只列本次未发（草稿/发送中）与发送失败的批注：已发送的保留原文高亮与历史消息，不再进列表
+  const listed = ordered.filter((n) => n.number > 0);
+  const count = pendingNotes(st.notes).length;
   const editing = st.editing;
   const activeId = st.activeId;
 
@@ -142,82 +125,16 @@ export function ChatNotesPanel({
     autosize(replyRef.current, 96);
   }, [st.reply, st.replyOpen]);
 
-  const supportNotes = useCallback(() => notesSupported(botId), [botId]);
-
+  // 发送全部待发（草稿 + 失败）+ 整体回复 + 附件；发送/失败恢复都在共享动作里，连点不会重复提交
   const sendAll = useCallback(async () => {
-    const s = useMessageNotes.getState();
-    const cur = s.bots[botId] ?? EMPTY_BOT_STATE;
-    const list = pendingNotes(cur.notes).filter((n) => n.status !== "sending");
-    if (!list.length || cur.sending) return;
-    if (list.length > NOTES_SEND_MAX) {
-      showToast(`一次最多发送 ${NOTES_SEND_MAX} 条`);
-      return;
-    }
-    const text = cur.reply.trim();
-    const files = [...cur.files];
-    const dirs = [...cur.dirs];
-    if (!(await supportNotes())) {
-      showToast("当前服务器版本不支持消息批注");
-      return;
-    }
-    const sorted = orderNotes(list, bot.messages);
-    const notes: MessageNoteItem[] = sorted.map((n) => ({
-      messageId: n.messageId,
-      excerpt: n.excerpt,
-      comment: n.comment,
-    }));
-    const ids = sorted.map((n) => n.id);
-    const sig = JSON.stringify({
-      text,
-      notes: notes.map((n) => [n.messageId, n.excerpt, n.comment]),
-      files: files.map((f) => [f.id, f.file.name, f.file.size, f.file.lastModified]),
-    });
-    const prev = s.bots[botId]?.lastAttempt;
-    const requestId = prev && prev.sig === sig ? prev.requestId : uid();
-    useMessageNotes.getState().patchBot(botId, {
-      sending: true,
-      lastAttempt: { sig, requestId },
-    });
-    useMessageNotes.getState().setStatus(botId, ids, "sending");
-    try {
-      await sendMessageNotes(botId, {
-        text,
-        notes,
-        files: files.map((f) => f.file),
-        dirs,
-        requestId,
-      });
-      useMessageNotes.getState().commitSent(botId, { ids, text, touch });
-      showToast("已发送");
-      onSent();
-    } catch (error) {
-      useMessageNotes.getState().restoreAttempt(botId, { ids, text });
-      setFailTick((n) => n + 1);
-      showToast(errorText(error));
-    }
-  }, [bot.messages, botId, onSent, sendMessageNotes, showToast, supportNotes, touch]);
+    const res = await sendAllChatNotes(bot, { touch, onSent });
+    if (res === "failed") setFailTick((n) => n + 1);
+  }, [bot, onSent, touch]);
 
   // 只发整体回复：不带批注的普通消息，发完草稿保留
   const sendReply = useCallback(async () => {
-    const cur = useMessageNotes.getState().bots[botId] ?? EMPTY_BOT_STATE;
-    const text = cur.reply.trim();
-    if (!text || cur.sending || replySending) return;
-    const files = [...cur.files];
-    const dirs = [...cur.dirs];
-    useMessageNotes.getState().patchBot(botId, { sending: true });
-    setReplySending(true);
-    try {
-      await sendMessageNotes(botId, { text, notes: [], files: files.map((f) => f.file), dirs, requestId: uid() });
-      useMessageNotes.getState().commitSent(botId, { ids: [], text, touch });
-      showToast("已发送");
-      onSent();
-    } catch (error) {
-      useMessageNotes.getState().restoreAttempt(botId, { ids: [], text });
-      showToast(errorText(error));
-    } finally {
-      setReplySending(false);
-    }
-  }, [botId, onSent, replySending, sendMessageNotes, showToast, touch]);
+    await sendChatReplyOnly(botId, { touch, onSent });
+  }, [botId, onSent, touch]);
 
   const close = () => useMessageNotes.getState().setPanelOpen(botId, false);
 
@@ -294,15 +211,15 @@ export function ChatNotesPanel({
       )}
       <div className="npHead">
         <strong>批注</strong>
-        <span className="npCount">{touch ? (ordered.length ? `${ordered.length} 条` : "") : count ? `${count} 条待发` : ordered.length ? "已发送" : ""}</span>
+        <span className="npCount">{count ? (touch ? `${count} 条` : `${count} 条待发`) : ""}</span>
         <span className="grow" />
         <button type="button" className="ib" title="收起批注" aria-label="收起批注" onClick={close}>
           <Icon name="x" />
         </button>
       </div>
       <div className="npList" ref={listRef} data-list={touch ? "a" : undefined}>
-        {!ordered.length && <div className="npEmpty">还没有批注</div>}
-        {ordered.map((n) => {
+        {!listed.length && <div className="npEmpty">没有待发批注</div>}
+        {listed.map((n) => {
           const isEditing = editing?.id === n.id;
           const active = activeId === n.id;
           const editable = n.status === "draft" || n.status === "failed";
@@ -518,7 +435,7 @@ export function ChatNotesPanel({
               <button
                 type="button"
                 className="secondary npOnly"
-                disabled={st.sending || replySending}
+                disabled={st.sending}
                 onClick={() => void sendReply()}
               >
                 只发回复
@@ -527,10 +444,10 @@ export function ChatNotesPanel({
             <button
               type="button"
               className="primary"
-              disabled={st.sending || replySending || (!count && !st.reply.trim())}
+              disabled={st.sending || (!count && !st.reply.trim())}
               onClick={() => void (count ? sendAll() : sendReply())}
             >
-              {st.sending || replySending
+              {st.sending
                 ? "正在发送"
                 : count
                   ? `合并发送 ${count} 条`

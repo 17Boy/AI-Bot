@@ -42,6 +42,7 @@ export function clearNoteMarks(root: HTMLElement): void {
 
 export interface NoteMarkRange {
   id: string;
+  /** 待发批注的序号（1..N）；已发送为 0，不再显示编号角标 */
   number: number;
   status: string;
   start: number;
@@ -85,7 +86,9 @@ export function wrapMessageMarks(root: HTMLElement, index: DocIndex, ranges: Not
         mark.className = "mk";
         const ids = owner[i].map((r) => ranges[r].id);
         mark.dataset.notes = ids.join(",");
-        mark.dataset.n = owner[i].map((r) => ranges[r].number).join("+");
+        // 只有待发批注带序号角标：已发送保留高亮与内容，序号让给仍待发的批注（与列表一致）
+        const numbers = owner[i].map((r) => ranges[r].number).filter((n) => n > 0);
+        if (numbers.length) mark.dataset.n = numbers.join("+");
         mark.dataset.status = owner[i].some((r) => ranges[r].status === "failed")
           ? "failed"
           : owner[i].some((r) => draftLike(ranges[r].status))
