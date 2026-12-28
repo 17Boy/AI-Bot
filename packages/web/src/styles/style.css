@@ -3583,7 +3583,8 @@ footer {
   height: auto;
   max-width: 100%;
   max-height: none;
-  margin: 0;
+  /* 图窄于卡片时水平居中（不拉伸）；宽于卡片时 auto 边距为 0，仍靠左裁显 */
+  margin: 0 auto;
 }
 /* 紧凑缩略：固定高度、宽度按 viewBox 给固有值；容器更窄时收窄并按起始边裁显 */
 .dgbCard.compact .dgbOpen {
