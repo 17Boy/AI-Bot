@@ -78,30 +78,39 @@
 .authPending {
   color: var(--muted, #9aa0a6);
 }
+/* 设置 → 访问密码：展开区贴合所在设置组，与上方设置行同一底色、同一分隔线。 */
 .accessForm {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--panel, #181a1f);
+  padding: 12px 14px 14px;
 }
 .accessActions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
-.accessDanger,
+.accessDanger {
+  padding-bottom: 2px;
+}
+.accessNote {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted, #9aa0a6);
+}
 .accessMachine {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 10px;
+  padding: 12px 14px 14px;
 }
 .accessMachine p {
   margin: 0;
   font-size: 13px;
+  color: var(--muted, #9aa0a6);
 }
 .accessToken {
   display: flex;
@@ -110,7 +119,8 @@
   max-width: 100%;
   padding: 6px 8px;
   border-radius: 8px;
-  background: var(--bg, #111214);
+  border: 1px solid var(--line, #2a2d33);
+  background: var(--base, #222);
 }
 .accessToken code {
   min-width: 0;

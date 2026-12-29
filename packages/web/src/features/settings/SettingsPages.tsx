@@ -867,6 +867,7 @@ export function AccessPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [machineToken, setMachineToken] = useState("");
   const clearDialog = useRef<HTMLDialogElement>(null);
@@ -898,6 +899,13 @@ export function AccessPage() {
     if (!clearOpen && dialog.open) dialog.close();
   }, [clearOpen]);
 
+  const closeForm = () => {
+    setFormOpen(false);
+    setPassword("");
+    setConfirmPassword("");
+    setError("");
+  };
+
   const savePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -922,8 +930,7 @@ export function AccessPage() {
       setError(result.message || "操作失败，请重试");
       return;
     }
-    setPassword("");
-    setConfirmPassword("");
+    closeForm();
     setMachineToken("");
     if (result.status) setStatus(result.status);
     useAppStore.getState().showToast(status?.mode === "password" ? "访问密码已修改" : "访问密码已设置");
@@ -941,6 +948,7 @@ export function AccessPage() {
       setError(result.message || "操作失败，请重试");
       return;
     }
+    closeForm();
     setMachineToken("");
     if (result.status) setStatus(result.status);
     useAppStore.getState().showToast("访问密码已清除");
@@ -979,26 +987,35 @@ export function AccessPage() {
   }
 
   const hasPassword = status.mode === "password" || status.mode === "locked";
+  const canManage = status.canManage && status.mode !== "environment";
+  const collapsedError = error && !formOpen;
   return (
     <>
       <SettingGroup>
         <SettingRow label="访问密码">
           <span className={status.mode === "locked" ? "frpError" : "muted"}>{AUTH_MODE_TEXT[status.mode]}</span>
         </SettingRow>
-        {status.mode === "password" ? (
-          <SettingRow label="服务器令牌">
-            <span className="muted">{status.machineTokenCount} 个</span>
+        {canManage ? (
+          <SettingRow label={hasPassword ? "修改访问密码" : "设置访问密码"}>
+            <button
+              className="secondary"
+              type="button"
+              disabled={busy}
+              aria-expanded={formOpen}
+              onClick={() => {
+                if (formOpen) {
+                  closeForm();
+                } else {
+                  setError("");
+                  setFormOpen(true);
+                }
+              }}
+            >
+              {formOpen ? "收起" : hasPassword ? "修改" : "设置"}
+            </button>
           </SettingRow>
         ) : null}
-      </SettingGroup>
-
-      {status.mode === "environment" ? (
-        <p className="muted">由环境变量管理，桌面端不能修改。</p>
-      ) : null}
-
-      {status.canManage && status.mode !== "environment" ? (
-        <>
-          <h4>{hasPassword ? "修改访问密码" : "设置访问密码"}</h4>
+        {canManage && formOpen ? (
           <form className="accessForm" onSubmit={savePassword}>
             <label className="authField">
               <span>{hasPassword ? "新访问密码" : "访问密码"}</span>
@@ -1024,54 +1041,59 @@ export function AccessPage() {
             </label>
             {error ? <p className="authError" role="alert">{error}</p> : null}
             <div className="accessActions">
+              <button className="secondary" type="button" disabled={busy} onClick={closeForm}>取消</button>
               <button className="primary" type="submit" disabled={busy}>{hasPassword ? "修改密码" : "设置密码"}</button>
             </div>
           </form>
-          {hasPassword ? <p className="muted">修改后，其他设备上的登录全部失效。</p> : null}
-          {hasPassword ? (
-            <div className="accessDanger">
-              <button className="secondary" type="button" disabled={busy} onClick={() => setClearOpen(true)}>
-                清除访问密码
-              </button>
-            </div>
+        ) : null}
+        {canManage && hasPassword ? (
+          <div className="accessDanger">
+            <SettingRow label="清除访问密码">
+              <button className="secondary" type="button" disabled={busy} onClick={() => setClearOpen(true)}>清除</button>
+            </SettingRow>
+            <p className="accessNote">清除后免密码访问，所有设备登录立即失效。</p>
+          </div>
+        ) : null}
+        {status.canLogout ? (
+          <SettingRow label="本设备登录">
+            <button className="secondary" type="button" disabled={busy} onClick={() => void logout()}>退出此设备</button>
+          </SettingRow>
+        ) : null}
+      </SettingGroup>
+
+      {collapsedError ? <p className="authError" role="alert">{error}</p> : null}
+
+      {status.mode === "password" ? (
+        <SettingGroup>
+          <SettingRow label="服务器令牌">
+            <span className="muted">{status.machineTokenCount} 个</span>
+          </SettingRow>
+          {canManage ? (
+            <SettingRow label="生成服务器令牌">
+              <button className="secondary" type="button" disabled={busy} onClick={() => void createMachineToken()}>生成</button>
+            </SettingRow>
           ) : null}
-          {status.mode === "password" ? (
+          {machineToken ? (
             <div className="accessMachine">
-              <button className="secondary" type="button" disabled={busy} onClick={() => void createMachineToken()}>
-                生成服务器令牌
-              </button>
-              {machineToken ? (
-                <>
-                  <p className="muted">令牌只显示一次，用于其他 Sbot 服务器连接本机。</p>
-                  <div className="accessToken">
-                    <code>{machineToken}</code>
-                    <button
-                      className="ib"
-                      type="button"
-                      title="复制"
-                      onClick={() => void navigator.clipboard.writeText(machineToken).then(() => useAppStore.getState().showToast("令牌已复制"))}
-                    >
-                      <Icon name="copy" />
-                    </button>
-                  </div>
-                </>
-              ) : null}
+              <p>令牌只显示一次，用于其他 Sbot 服务器连接本机。</p>
+              <div className="accessToken">
+                <code>{machineToken}</code>
+                <button
+                  className="ib"
+                  type="button"
+                  title="复制"
+                  onClick={() => void navigator.clipboard.writeText(machineToken).then(() => useAppStore.getState().showToast("令牌已复制"))}
+                >
+                  <Icon name="copy" />
+                </button>
+              </div>
             </div>
           ) : null}
-        </>
+        </SettingGroup>
       ) : null}
 
       {status.mode !== "environment" && !status.canManage ? (
         <p className="muted">请在 Sbot 桌面端修改访问密码。</p>
-      ) : null}
-
-      {status.canLogout ? (
-        <>
-          {error ? <p className="authError" role="alert">{error}</p> : null}
-          <div className="accessActions">
-            <button className="secondary" type="button" disabled={busy} onClick={() => void logout()}>退出此设备</button>
-          </div>
-        </>
       ) : null}
 
       <dialog
@@ -1081,7 +1103,10 @@ export function AccessPage() {
           e.preventDefault();
           setClearOpen(false);
         }}
-        onClose={() => setClearOpen(false)}
+        onClose={(e) => {
+          e.stopPropagation();
+          setClearOpen(false);
+        }}
         onClick={(e) => {
           if (e.target === clearDialog.current) setClearOpen(false);
         }}
