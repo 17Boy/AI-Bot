@@ -1222,14 +1222,12 @@ export class Runtime implements BotRuntime {
     // 已提醒过用户暂未回应的提问：迟答内容带上原问题，供模型准确关联；用户可见文本仍只是回答本身。
     const latest = await this.allRootEntries();
     const late = this.questionReminderHandled(latest, id);
-    const lateQuestionEntry = late
-      ? latest.find((entry) => entry.kind === QuestionEntry.kind && String(entry.id) === id)
-      : undefined;
-    const lateQuestion = lateQuestionEntry ? (entryData<{ question?: string }>(lateQuestionEntry)?.question ?? "") : "";
+    const questionEntry = latest.find((entry) => entry.kind === QuestionEntry.kind && String(entry.id) === id);
+    const questionText = questionEntry ? (entryData<{ question?: string }>(questionEntry)?.question ?? "") : "";
     const content = late
       ? [
           "用户回答了你之前提出的提问（此前已提醒用户暂未回应）",
-          ...(lateQuestion ? [`问题：${lateQuestion}`] : []),
+          ...(questionText ? [`问题：${questionText}`] : []),
           `回答：${choice}`,
         ].join("\n")
       : choice;
@@ -1249,7 +1247,14 @@ export class Runtime implements BotRuntime {
         onAbort: "keep",
         entry: {
           kind: UserMessageEntry.kind,
-          data: { text: choice, time: Date.now(), from: "user", messageId: messageIdFor(answerRequestId) },
+          data: {
+            text: choice,
+            time: Date.now(),
+            from: "user",
+            messageId: messageIdFor(answerRequestId),
+            // 选项回复按引用回复展示：引用块放原提问，正文即被选中的选项（仅展示用，模型输入仍是回答本身）
+            ...(questionText ? { quote: { id, role: "bot", text: questionText } } : {}),
+          },
         },
       },
       ROOT,

@@ -287,6 +287,7 @@ function quoteSnapshotOf(
     name: att.name,
     kind: att.kind,
     path: att.path,
+    ...(att.id ? { id: att.id } : {}),
   }));
   const attachments = attachmentPath === undefined ? all : all.filter((att) => att.path === attachmentPath);
   if (attachmentPath !== undefined && attachments.length === 0) {

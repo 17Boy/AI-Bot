@@ -1,7 +1,9 @@
 import { useState, type MouseEvent } from "react";
 import { useAppStore } from "../../store/appStore";
+import { absoluteUrl } from "../../api/client";
 import { Icon } from "../../components/Icon";
-import type { DraftQuote, MessageQuote } from "../../types";
+import { locateBot, serverRef } from "../../store/helpers";
+import type { DraftQuote, MessageQuote, QuotedAttachment } from "../../types";
 
 /** 紧凑引用列表默认展示的条数，其余折叠为展开入口 */
 const VISIBLE_QUOTES = 3;
@@ -10,10 +12,51 @@ function authorLabel(role: MessageQuote["role"]): string {
   return role === "user" ? "你" : "Bot";
 }
 
-/** 引用项里的附件摘要：单个显示名称，多个只显示数量（悬停可看全部名称） */
-function attachmentSummary(quote: MessageQuote) {
+/** 引用里最多显示的图片缩略张数，其余折叠成 +N */
+const VISIBLE_THUMBS = 3;
+
+/** 图片缩略图地址：本机上传的附件带记录 id，按当前服务器重建受控 URL；外部/无 id 的不显示缩略图 */
+function thumbUrl(att: QuotedAttachment, botId: string, server: Parameters<typeof absoluteUrl>[0] | null): string {
+  if (!server || att.kind !== "image" || !att.id) return "";
+  return absoluteUrl(server, `/api/bots/${botId}/files/${att.id}`);
+}
+
+/** 引用项里的附件摘要：图片显示可辨认的缩略图（最多 3 张 + 张数），其余显示图标与名称/数量 */
+function attachmentSummary(quote: MessageQuote, botId: string, server: Parameters<typeof absoluteUrl>[0] | null) {
   const attachments = quote.attachments ?? [];
   if (attachments.length === 0) return null;
+  const images = attachments.filter((att) => thumbUrl(att, botId, server) !== "");
+  if (images.length > 0) {
+    const shown = images.slice(0, VISIBLE_THUMBS);
+    const rest = images.length - shown.length;
+    return (
+      <span className="quoteAttach">
+        <span className="quoteThumbs">
+          {shown.map((att) => (
+            <img
+              key={att.id || att.path}
+              className="quoteThumb"
+              src={thumbUrl(att, botId, server)}
+              alt={att.name}
+              title={att.name}
+              loading="lazy"
+            />
+          ))}
+          {rest > 0 && <span className="quoteThumbMore">{`+${rest}`}</span>}
+        </span>
+        {attachments.length > images.length && (
+          <span className="quoteFile" title={attachments.map((att) => att.name).join("、")}>
+            <Icon name="file-text" />
+            <span className="quoteFileName">
+              {attachments.length - images.length === 1
+                ? attachments.find((att) => thumbUrl(att, botId, server) === "")?.name
+                : `${attachments.length - images.length} 个附件`}
+            </span>
+          </span>
+        )}
+      </span>
+    );
+  }
   if (attachments.length === 1) {
     const att = attachments[0];
     return (
@@ -52,6 +95,7 @@ export function QuoteList({
   onClear?: () => void;
 }) {
   const jumpToMessage = useAppStore((s) => s.jumpToMessage);
+  const server = useAppStore((s) => locateBot(s, botId)?.server ?? null);
   const [expanded, setExpanded] = useState(false);
   if (quotes.length === 0) return null;
   const shown = expanded ? quotes : quotes.slice(0, VISIBLE_QUOTES);
@@ -67,7 +111,7 @@ export function QuoteList({
       <>
         <span className="quoteWho">{authorLabel(quote.role)}</span>
         {quote.text && <span className="quoteText quoteItemText">{quote.text}</span>}
-        {attachmentSummary(quote)}
+        {attachmentSummary(quote, botId, server ? serverRef(server) : null)}
       </>
     );
     const remove = editable && onRemove ? (

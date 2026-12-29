@@ -13,6 +13,6 @@ export function imageQuoteOf(image: ImageTarget): MessageQuote | null {
     id: source.messageId,
     role: source.role,
     text: "",
-    attachments: [{ name: att.name, kind: att.kind || "image", path: att.path }],
+    attachments: [{ name: att.name, kind: att.kind || "image", path: att.path, ...(att.id ? { id: att.id } : {}) }],
   };
 }

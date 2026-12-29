@@ -94,6 +94,7 @@ export type {
   UsageSourceFilter,
   UsageSummary,
   WatchEvent,
+  QuotedAttachment,
 } from "@sbot/protocol";
 
 export type { MessageView as Message };

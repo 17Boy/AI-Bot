@@ -361,6 +361,7 @@ export function projectEntry(
         question: {
           choices,
           answered: answers.has(id),
+          ...(answers.has(id) ? { choice: answers.get(id) } : {}),
         },
       };
     }

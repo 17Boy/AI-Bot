@@ -561,14 +561,6 @@ article.out {
     transform: none;
   }
 }
-/* 待回答提问：头像单独占一行，在气泡上方 */
-.msgAvatarSolo {
-  display: flex;
-  margin-bottom: 8px;
-}
-.msgAvatarSolo .msgAvatar {
-  padding-top: 0;
-}
 /* 等待出字：三点脉冲 + 文案，放进 Bot 气泡内 */
 .thinking {
   display: flex;
@@ -1297,6 +1289,44 @@ article.pressing .attachBlock {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* 引用里的图片缩略图：48px 见方可辨认，横图按 cover 裁切，引用条仍只占一行多一点 */
+.quoteAttach {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.quoteThumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.quoteThumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.quoteThumbMore {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 48px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+/* 已作答的提问保留选项展示：选中项保持高亮可辨，其余置灰不再可点 */
+.choice.answered.chosen:disabled {
+  opacity: 1;
+  outline: 1px solid var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 /* 多条引用：输入区与气泡共用紧凑列表，每项一行，默认前三项 */
 .quoteList {

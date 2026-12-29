@@ -159,6 +159,7 @@ export function useMessageInteractions(
       name: att.name,
       kind: att.kind,
       path: att.path,
+      ...(att.id ? { id: att.id } : {}),
     }));
     if (!text && attachments.length === 0) return;
     addBotQuote(bot.id, {
@@ -193,7 +194,7 @@ export function useMessageInteractions(
       id: message.id,
       role: message.role === "user" ? "user" : "bot",
       text: "",
-      attachments: [{ name: att.name, kind: att.kind, path: att.path }],
+      attachments: [{ name: att.name, kind: att.kind, path: att.path, ...(att.id ? { id: att.id } : {}) }],
       attachmentPath: att.path,
     });
   };

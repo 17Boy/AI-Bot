@@ -1133,14 +1133,13 @@ export function MessageItem({
           />
         ) : (
           <>
-            {pendingQuestion && (
-              <div className="msgAvatarSolo">
+            <div className="msgRow">
+              {/* 待回答的提问也让头像跟在气泡左侧第一行，不再单独占一行浮在上方 */}
+              {pendingQuestion && (
                 <span className="msgAvatar">
                   <Avatar bot={bot} status={bot.status} />
                 </span>
-              </div>
-            )}
-            <div className="msgRow">
+              )}
               <div className="bubbleRow">
                 {peerMessage ? (
                   <PeerMessage wake={peerWake} text={m.text} />
@@ -1202,21 +1201,32 @@ export function MessageItem({
         </div>
       )}
       {messageSource && !m.document && <TodoMark source={messageSource} className="msgMark" />}
-      {m.question && !m.question.answered && (
-        <div className="question">
-          <div className="line wrap">
-            {m.question.choices.map((choice) => (
-              <button
-                key={choice}
-                className="secondary choice"
-                onClick={() => onChooseAnswer(m.id, choice)}
-              >
-                {choice}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {m.question &&
+        (() => {
+          const question = m.question;
+          return (
+            <div className="question">
+              <div className="line wrap">
+                {question.choices.map((choice) => (
+                  <button
+                    key={choice}
+                    className={
+                      question.answered
+                        ? `secondary choice answered${question.choice === choice ? " chosen" : ""}`
+                        : "secondary choice"
+                    }
+                    disabled={question.answered}
+                    onClick={() => {
+                      if (!question.answered) onChooseAnswer(m.id, choice);
+                    }}
+                  >
+                    {choice}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
     </article>
   );
 }

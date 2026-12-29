@@ -368,6 +368,8 @@ export interface QuotedAttachment {
   name: string;
   kind: string;
   path: string;
+  /** 附件记录 id（本机上传的附件才有；客户端据此重建受控 URL 显示图片缩略图） */
+  id?: string;
 }
 
 /** 引用回复：被引用消息的作者、摘要、附件快照与消息 id（用于跳转到原消息；旧数据可能缺少 id） */
@@ -500,6 +502,8 @@ export interface MessageView {
   question?: {
     choices: string[];
     answered: boolean;
+    /** 已作答时用户选择的选项（服务端回填，供原消息标注选中的那一项） */
+    choice?: string;
     /** 超时未回复，提问已过期 */
     expired?: boolean;
   };
