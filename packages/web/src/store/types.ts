@@ -132,6 +132,11 @@ export interface ModelFields {
   inputModalities: ProviderModel["inputModalities"];
 }
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface AppState {
   servers: Server[];
   theme: ThemeMode;
@@ -150,6 +155,8 @@ export interface AppState {
   settingsOpen: boolean;
   modal: ModalState | null;
   toast: string | null;
+  /** toast 上的短时操作（如删除批注后的「撤销」）；点击或超时后清空 */
+  toastAction: ToastAction | null;
   contextMenu: ContextMenuState | null;
   viewer: { items: PreviewItem[]; index: number } | null;
   frp: FrpView | null;
@@ -171,7 +178,8 @@ export interface AppState {
     label?: string,
     reversible?: boolean,
   ) => void;
-  showToast: (msg: string) => void;
+  showToast: (msg: string, action?: ToastAction) => void;
+  hideToast: () => void;
   openContextMenu: (botId: string, x: number, y: number) => void;
   closeContextMenu: () => void;
   openViewer: (items: PreviewItem[], index: number) => void;

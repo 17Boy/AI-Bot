@@ -9,7 +9,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useAppStore } from "../../../store/appStore";
 import { Icon } from "../../../components/Icon";
 import { submitOnEnter } from "../../notes/NoteEditor";
 import { COMMENT_MAX_CHARS } from "../../notes/noteShared";
@@ -22,6 +21,7 @@ import {
 } from "./messageNotesStore";
 import { focusChatNote } from "./actions";
 import { sendAllChatNotes, sendChatReplyOnly } from "./chatNotesSend";
+import { toastNoteDeleted } from "../../notes/noteDelete";
 
 const STATUS_TEXT: Record<string, string> = {
   draft: "草稿",
@@ -47,7 +47,6 @@ export function ChatNotesPanel({
 }) {
   const botId = bot.id;
   const st = useMessageNotes((s) => s.bots[botId] ?? EMPTY_BOT_STATE);
-  const confirmDelete = useAppStore((s) => s.confirmDelete);
   const asideRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -248,15 +247,13 @@ export function ChatNotesPanel({
                   aria-label="删除"
                   onClick={(e) => {
                     e.stopPropagation();
-                    confirmDelete(
-                      "删除批注",
-                      "删除后不可恢复",
-                      () => {
-                        useMessageNotes.getState().removeNote(botId, n.id);
-                      },
-                      "删除",
-                      true,
-                    );
+                    const store = useMessageNotes.getState();
+                    const list = store.bots[botId]?.notes ?? [];
+                    const index = list.findIndex((item) => item.id === n.id);
+                    if (index < 0) return;
+                    const removed = { ...list[index] };
+                    store.removeNote(botId, n.id);
+                    toastNoteDeleted(() => useMessageNotes.getState().restoreNote(botId, removed, index));
                   }}
                 >
                   <Icon name="trash-2" />

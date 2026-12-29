@@ -1,7 +1,6 @@
 import { currentBot, useAppStore } from "../store/appStore";
 import { useDocNotes } from "../features/viewer/docNotes";
 import { useMessageNotes } from "../features/chat/notes/messageNotesStore";
-import { exitNotesMode } from "../features/chat/notes/actions";
 import type { AppState } from "../store/types";
 
 /**
@@ -26,14 +25,13 @@ function onChatEntry(): boolean {
   return state?.sbotMobile === CHAT_ENTRY;
 }
 
-/** 当前会话上的消息批注浮层：轻量编辑器、列表、原地编辑、批注模式（逐层返回） */
+/** 当前会话上的消息批注浮层：轻量编辑器、列表、原地编辑（逐层返回） */
 function chatNotesLayers(): {
   botId: string | undefined;
   quick: boolean;
   editing: boolean;
   panelOpen: boolean;
   peek: boolean;
-  mode: boolean;
 } {
   const s = useAppStore.getState();
   const n = useMessageNotes.getState();
@@ -45,13 +43,12 @@ function chatNotesLayers(): {
     editing: !!b?.editing,
     panelOpen: !!b?.panelOpen,
     peek: !!b?.peek,
-    mode: !!b?.mode,
   };
 }
 
 function hasChatNotesOverlay(): boolean {
   const c = chatNotesLayers();
-  return c.quick || c.editing || c.panelOpen || c.peek || c.mode;
+  return c.quick || c.editing || c.panelOpen || c.peek;
 }
 
 function hasOverlay(s: AppState): boolean {
@@ -118,7 +115,7 @@ export function installMobileBack(): () => void {
       else if (notes.peekId) notes.closePeek();
       else s.closeViewer();
     } else if (hasChatNotesOverlay()) {
-      // 消息批注分层收口：编辑器 → 列表内编辑 → 批注列表 → 批注模式；草稿保留
+      // 消息批注分层收口：编辑器 → 列表内编辑 → 批注列表；草稿保留
       const layers = chatNotesLayers();
       const botId = layers.botId;
       const active = document.activeElement;
@@ -132,8 +129,6 @@ export function installMobileBack(): () => void {
         msgNotes.setPanelOpen(botId, false);
       } else if (botId && layers.peek) {
         msgNotes.closePeek(botId);
-      } else if (botId && layers.mode) {
-        exitNotesMode(botId);
       }
     } else if (s.settingsOpen) s.closeSettings();
     else if (s.contextMenu) s.closeContextMenu();

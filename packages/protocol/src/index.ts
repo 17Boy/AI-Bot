@@ -469,6 +469,43 @@ export interface MessageNoteItem {
 }
 
 /** Bot 间消息：方向与对端 Bot，用于单行协作展示及未读/通知排除 */
+/**
+ * 整条引用「批注消息」（文档批注 docQuote 或普通消息批注 messageNotes）时的纯文本摘要：
+ * 文档名/条目标记 + 每条原文与意见（空白归一成单行）+ 整体回复（若有）；不做长度截断，
+ * 调用方按各自的引用快照上限（服务端 QUOTE_MAX_CHARS / 输入区预览）截断。
+ */
+export function annotationQuoteText(message: {
+  text?: string;
+  docQuote?: DocQuote;
+  messageNotes?: MessageNoteItem[];
+}): string {
+  const flat = (value: string | undefined) => (value ?? "").replace(/\s+/g, " ").trim();
+  const itemLine = (excerpt: string, comment: string) =>
+    [flat(excerpt), flat(comment)].filter(Boolean).join(" — ");
+  const reply = flat(message.text);
+  // 单行摘要：输入区/气泡引用条本身单行截断，文档名与批注条目摘要放在同一行才看得到
+  if (message.docQuote) {
+    const name = flat(message.docQuote.name) || "文档";
+    const items = message.docQuote.items
+      .map((item, index) => {
+        const line = itemLine(item.excerpt, item.comment);
+        return line ? `${index + 1}. ${line}` : "";
+      })
+      .filter(Boolean);
+    return [`[文档] ${name}`, items.length ? `：${items.join("；")}` : "", reply ? `${items.length ? "；" : "："}整体回复：${reply}` : ""].join("");
+  }
+  if (message.messageNotes?.length) {
+    const items = message.messageNotes
+      .map((note, index) => {
+        const line = itemLine(note.excerpt, note.comment);
+        return line ? `${index + 1}. ${note.role === "bot" ? "Bot" : "用户"}：${line}` : "";
+      })
+      .filter(Boolean);
+    return ["[消息批注]", items.length ? `：${items.join("；")}` : "", reply ? `${items.length ? "；" : "："}整体回复：${reply}` : ""].join("");
+  }
+  return "";
+}
+
 export interface MessagePeer {
   direction: "in" | "out";
   botId: string;

@@ -25,7 +25,6 @@ import { albumsOf, galleryImagesOf, type AlbumImage, type AlbumInfo } from "./al
 import { documentPreviewItem } from "./DocumentRow";
 import { attachmentTodoSource } from "../todos/todos";
 import { useMessageNotes, orderNotes, type MessageNoteDraft, type OrderedNote } from "./notes/messageNotesStore";
-import { enterNotesMode } from "./notes/actions";
 import type {
   Attachment,
   Bot,
@@ -181,6 +180,7 @@ export function MessageLog({
         <MessageMenu
           key={`${menu.message.id}:${menu.file?.id ?? menu.image?.url ?? ""}`}
           menu={menu}
+          messages={messages}
           serverId={server?.id ?? ""}
           botId={bot?.id ?? ""}
           onCopy={() => void copyMessage(menu.message)}
@@ -191,7 +191,18 @@ export function MessageLog({
                 ? quoteFile(menu.message, menu.file)
                 : quoteMessage(menu.message)
           }
-          onAnnotate={bot ? () => enterNotesMode(bot.id) : undefined}
+          onAnnotate={
+            bot
+              ? (selection) => {
+                  if (selection.clipped) showToast("原文最多 2000 字，已取前段");
+                  useMessageNotes.getState().openQuick({
+                    botId: bot.id,
+                    parts: selection.parts,
+                  });
+                  window.getSelection()?.removeAllRanges();
+                }
+              : undefined
+          }
           canOpenFolder={canOpenFolder}
           onOpenFolder={(path) => void openFolder(path)}
           onPreview={() => {
@@ -298,12 +309,6 @@ function MessageList({
     <>
       <div className="stamp">{dayStamp(messages[0].time)}</div>
       {messages.map((m, i) => {
-        // 头像只在 Bot 需要露面时出现在末尾那一条：正在干活还没出字，或刚提问在等你回答
-        const live =
-          m.role === "bot" &&
-          i === messages.length - 1 &&
-          (bot.status === "running" ||
-            !!(m.question && !m.question.answered));
         return (
           <MessageItem
             key={m.id || i}
@@ -311,7 +316,6 @@ function MessageList({
             index={i}
             bot={bot}
             serverId={serverId}
-            live={live}
             failureCurrent={
               i === messages.length - 1 &&
               !bot.hasNewer &&

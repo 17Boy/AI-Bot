@@ -294,6 +294,12 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       get().showToast("当前服务器版本不支持多条引用");
       return;
     }
+    // 整条引用已发送的批注消息（docQuote / messageNotes）需要新快照能力：旧服未声明时保留草稿并提示
+    const quoteAnnotated = quotes.some((q) => q.annotated && q.attachmentPath === undefined);
+    if (quoteAnnotated && !(await serverSupportsFeature(server, "quoteAnnotated"))) {
+      get().showToast("当前服务器版本不支持引用批注消息");
+      return;
+    }
     const requestId = uid();
     set((s) => {
       const b = findBot(s, serverId, botId);

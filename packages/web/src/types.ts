@@ -117,6 +117,8 @@ export interface ProviderPreset {
 export interface DraftQuote extends MessageQuote {
   /** 这一条只引用该附件 path；缺省表示整条消息 */
   attachmentPath?: string;
+  /** 整条引用的是已发送的批注消息（docQuote/messageNotes）：发送前需目标服 capability 含 quoteAnnotated */
+  annotated?: boolean;
 }
 
 /** 客户端 Bot 视图：后端 BotSummary + 客户端本地状态与按需加载的面板数据。 */

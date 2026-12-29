@@ -24,13 +24,13 @@ export const MESSAGE_NOTE_COMMENT_MAX_CHARS = DOC_QUOTE_COMMENT_MAX_CHARS;
 export const MESSAGE_NOTE_MAX_ITEMS = DOC_QUOTE_MAX_ITEMS;
 
 /**
- * 可以被批注的来源消息：用户或 Bot 的普通文本消息
- * （排除系统/唤醒行、Bot 间协作折叠行、提问卡、流式占位、纯附件及批注汇总消息本身）。
+ * 可以被批注的来源消息：用户或 Bot 的普通文本消息与询问用户提问消息
+ * （排除系统/唤醒行、Bot 间协作折叠行、流式占位、文档消息及批注汇总消息本身）。
  */
 export function isAnnotatableSource(message: MessageView): boolean {
   return (
     (message.role === "user" || message.role === "bot") &&
-    message.kind === "message" &&
+    (message.kind === "message" || message.kind === "question") &&
     !message.peer &&
     !message.wake &&
     !message.streaming &&
@@ -38,7 +38,6 @@ export function isAnnotatableSource(message: MessageView): boolean {
     !message.document &&
     !message.docQuote &&
     !message.messageNotes?.length &&
-    !message.question &&
     message.text.trim() !== ""
   );
 }

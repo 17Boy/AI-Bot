@@ -21,6 +21,7 @@ import { sendDocNotes, sendDocReplyOnly } from "./docNotesSend";
 import { NoteEditor } from "../notes/NoteEditor";
 import { QuickNoteEditor } from "../notes/QuickNoteEditor";
 import { clearDialogFit, fitDialogToVisualViewport } from "../notes/noteViewport";
+import { toastNoteDeleted } from "../notes/noteDelete";
 
 /** 移动端弹层：收起态外露的把手高度，默认高度（方案 A 清单式一次看全 80%）与上滑后高度占可视高度的比例 */
 const SHEET_PEEK = 64;
@@ -78,8 +79,6 @@ function NoteItem({
   const cancelEditing = useDocNotes((s) => s.cancelEditing);
   const saveEditing = useDocNotes((s) => s.saveEditing);
   const startEditing = useDocNotes((s) => s.startEditing);
-  const removeNote = useDocNotes((s) => s.removeNote);
-  const confirmDelete = useAppStore((s) => s.confirmDelete);
   const closeViewer = useAppStore((s) => s.closeViewer);
   const jumpToMessage = useAppStore((s) => s.jumpToMessage);
   const isEditing = editing?.id === note.id;
@@ -89,34 +88,45 @@ function NoteItem({
     void jumpToMessage(botId, messageId);
   };
 
-  const draftActions = note.status === "draft" && !isEditing && (
-    <>
-      <button
-        type="button"
-        className="ib"
-        title="编辑"
-        aria-label="编辑"
-        onClick={(e) => {
-          e.stopPropagation();
-          startEditing(docKey, note.id);
-        }}
-      >
-        <Icon name="pencil" />
-      </button>
-      <button
-        type="button"
-        className="ib"
-        title="删除"
-        aria-label="删除"
-        onClick={(e) => {
-          e.stopPropagation();
-          confirmDelete("删除批注", "", () => removeNote(docKey, note.id), "删除");
-        }}
-      >
-        <Icon name="trash-2" />
-      </button>
-    </>
-  );
+  // 草稿与发送失败的批注都可在列表里直接删（与单条查看层一致）；只有草稿可编辑
+  const draftActions =
+    (note.status === "draft" || note.status === "failed") &&
+    !isEditing && (
+      <>
+        {note.status === "draft" && (
+          <button
+            type="button"
+            className="ib"
+            title="编辑"
+            aria-label="编辑"
+            onClick={(e) => {
+              e.stopPropagation();
+              startEditing(docKey, note.id);
+            }}
+          >
+            <Icon name="pencil" />
+          </button>
+        )}
+        <button
+          type="button"
+          className="ib"
+          title="删除"
+          aria-label="删除"
+          onClick={(e) => {
+            e.stopPropagation();
+            const store = useDocNotes.getState();
+            const list = store.notes[docKey] ?? [];
+            const index = list.findIndex((item) => item.id === note.id);
+            if (index < 0) return;
+            const removed = { ...list[index] };
+            store.removeNote(docKey, note.id);
+            toastNoteDeleted(() => useDocNotes.getState().restoreNote(docKey, removed, index));
+          }}
+        >
+          <Icon name="trash-2" />
+        </button>
+      </>
+    );
 
   const editBlock = (
     <div onClick={(e) => e.stopPropagation()}>

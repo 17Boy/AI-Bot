@@ -85,11 +85,15 @@ export function ActionMenu({
     };
     pop.showPopover();
     place();
+    // 菜单项可能在打开后增加（如长按选区识别后补出「批注」）：尺寸变化时重排，避免超出上下边界
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => place());
+    ro?.observe(pop);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", close);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
+      ro?.disconnect();
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
       document.removeEventListener("pointerdown", onPointerDown, true);

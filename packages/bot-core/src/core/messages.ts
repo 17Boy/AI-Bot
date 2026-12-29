@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AnswerQuestionRequest, Attachment, DocQuote, DocumentMessage, MessageNoteItem, MessageQuote, MessagesPage, MessageView, MultiQuoteSendRequest, QuoteSelection, SendMessageRequest, SendMessageResponse, UsageRange, UsageSourceFilter, UsageSummary } from "@sbot/protocol";
-import { MULTI_QUOTE_MAX_ITEMS, mergeQuoteSelections } from "@sbot/protocol";
+import { MULTI_QUOTE_MAX_ITEMS, annotationQuoteText, mergeQuoteSelections } from "@sbot/protocol";
 import { ContinueRunError, messageIdFor, type BotInputDraft } from "@sbot/runtime";
 import { writeBotJson, type StoredBot } from "../botData.ts";
 import type { UploadFileInput, RegisterDirectoryRequest, RegisterFileRequest } from "../service.ts";
@@ -266,7 +266,9 @@ async function resolveDocumentImages(core: Core, botId: string, markdown: string
 
 /**
  * 按被引用消息生成引用快照：文本超 2000 字截断；带 attachmentPath 时只取该附件且不带原文；
- * 文档消息只给短标题与消息 id，不读正文、不接受附件选择。label 用于多条引用的序号前缀。
+ * 文档消息只给短标题与消息 id，不读正文、不接受附件选择；
+ * 已发送的批注消息（docQuote / messageNotes）整条引用时给「文档名/批注类型 + 每条原文与意见 + 整体回复」摘要，
+ * 同样受 2000 字上限约束（整条的可带附件快照；只引用其中某个附件时仍只给该附件）。label 用于多条引用的序号前缀。
  */
 function quoteSnapshotOf(
   message: MessageView | null | undefined,
@@ -292,6 +294,19 @@ function quoteSnapshotOf(
   const attachments = attachmentPath === undefined ? all : all.filter((att) => att.path === attachmentPath);
   if (attachmentPath !== undefined && attachments.length === 0) {
     throw badRequest(`${label}被引用的附件不存在`, "quote_attachment_not_found");
+  }
+  // 批注消息（文档批注 / 普通消息批注）：整条引用时快照写文档名/条目摘要与整体回复，不再因正文为空拒绝
+  if (message.docQuote || message.messageNotes?.length) {
+    if (attachmentPath !== undefined) {
+      return { id: message.id, role: message.role, text: "", attachments };
+    }
+    const summary = annotationQuoteText(message);
+    return {
+      id: message.id,
+      role: message.role,
+      text: summary.length > QUOTE_MAX_CHARS ? `${summary.slice(0, QUOTE_MAX_CHARS)}…` : summary,
+      ...(attachments.length ? { attachments } : {}),
+    };
   }
   if (attachmentPath === undefined && message.text.trim() === "" && attachments.length === 0) {
     throw badRequest(`${label}被引用的消息没有文字或附件`, "quote_empty");

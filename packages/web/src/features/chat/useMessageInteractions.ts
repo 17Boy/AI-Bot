@@ -6,12 +6,12 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
+import { annotationQuoteText } from "@sbot/protocol";
 import { useAppStore } from "../../store/appStore";
 import { copyText } from "../../lib/clipboard";
 import { imageQuoteOf } from "../../lib/imageQuote";
 import { galleryImagesOf, type AlbumImage } from "./albums";
 import { attachmentTodoSource } from "../todos/todos";
-import { useMessageNotes } from "./notes/messageNotesStore";
 import type {
   Attachment,
   Bot,
@@ -78,14 +78,11 @@ function operationable(message: MessageView) {
   return message.role !== "system" && hasBody(message);
 }
 
-/** 消息能否引用：流式输出的原文还会变，只允许复制 */
+/** 消息能否引用：流式输出的原文还会变，只允许复制；已发送的批注消息（文档/消息批注）与普通消息一样可整条引用 */
 export function canQuoteMessage(message: MessageView) {
-  // 批注消息的原文与评论已在 docQuote / messageNotes 里，引用快照取不到这些结构化内容（纯批注 text 为空还会 quote_empty），不提供整条再引用
   return (
     !message.streaming &&
     !message.id.startsWith("stream:") &&
-    !message.docQuote &&
-    !message.messageNotes?.length &&
     hasBody(message)
   );
 }
@@ -147,9 +144,12 @@ export function useMessageInteractions(
 
   const quoteMessage = (message: MessageView) => {
     if (!bot) return;
+    const annotated = !!message.docQuote || !!message.messageNotes?.length;
     const fullText = message.document
       ? `[文档] ${message.text.trim() || "文档"}`
-      : message.text;
+      : annotated
+        ? annotationQuoteText(message) || message.text
+        : message.text;
     const text = fullText.trim()
       ? fullText.length > QUOTE_PREVIEW_MAX
         ? `${fullText.slice(0, QUOTE_PREVIEW_MAX)}…`
@@ -167,6 +167,7 @@ export function useMessageInteractions(
       role: message.role === "user" ? "user" : "bot",
       text,
       ...(attachments.length ? { attachments } : {}),
+      ...(annotated ? { annotated: true } : {}),
     });
   };
 
@@ -223,9 +224,7 @@ export function useMessageInteractions(
     stopPress();
     // 鼠标不做长按（桌面走右键菜单）
     if (e.pointerType === "mouse" || e.button !== 0) return;
-    // 批注模式内长按交给系统选字（不弹自定义菜单、不加 .pressing 禁选字）；批注卡片/输入区不参与长按
-    const botId = bot?.id;
-    if (botId && useMessageNotes.getState().bots[botId]?.mode) return;
+    // 批注卡片/输入区不参与长按；消息正文长按由系统直接选字，同时照常计时弹出菜单
     if (e.target instanceof Element && e.target.closest(ANS_PICK_IGNORE)) return;
     if (!operationable(message)) return;
     const element = e.currentTarget;
@@ -259,9 +258,7 @@ export function useMessageInteractions(
     message: MessageView,
     e: MouseEvent<HTMLElement>,
   ) => {
-    // 批注模式内交系统选字/菜单；批注列表、编辑器、就地批注条不弹消息菜单
-    const botId = bot?.id;
-    if (botId && useMessageNotes.getState().bots[botId]?.mode) return;
+    // 批注列表、编辑器、就地批注条不弹消息菜单；触屏长按仍由长按计时统一处理
     if (e.target instanceof Element && e.target.closest(ANS_PICK_IGNORE)) return;
     e.preventDefault();
     // 触屏长按也会触发 contextmenu，由长按计时统一处理

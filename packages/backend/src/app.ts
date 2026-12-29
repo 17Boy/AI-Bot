@@ -220,7 +220,7 @@ export async function createApp(service: SbotService, options: BackendOptions = 
       serverId: selfId,
       platform: process.platform,
       time: new Date().toISOString(),
-      features: ["messageNotes", "multiQuote"],
+      features: ["messageNotes", "multiQuote", "quoteAnnotated"],
     };
     return health;
   });

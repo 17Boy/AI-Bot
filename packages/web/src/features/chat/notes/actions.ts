@@ -1,21 +1,9 @@
-/** 消息批注的跨组件动作：模式切换、面板开关、列表点摘录时定位到原文 */
+/** 消息批注的跨组件动作：面板开关、列表点摘录时定位到原文 */
 import { isTouchLayout } from "../../notes/noteShared";
 import { useMessageNotes, type ChatNotesPatch } from "./messageNotesStore";
 
 export function toggleChatNotesPanel(botId: string): void {
   useMessageNotes.getState().togglePanel(botId);
-}
-
-export function enterNotesMode(botId: string): void {
-  useMessageNotes.getState().setMode(botId, true);
-  window.getSelection()?.removeAllRanges();
-}
-
-export function exitNotesMode(botId: string): void {
-  const st = useMessageNotes.getState();
-  if (st.quick) st.cancelQuick();
-  st.setMode(botId, false);
-  window.getSelection()?.removeAllRanges();
 }
 
 export function openNotesPanel(botId: string, noteId?: string | null, fromList = false): void {

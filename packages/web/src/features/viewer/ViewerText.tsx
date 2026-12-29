@@ -28,6 +28,7 @@ import {
 } from "./docText";
 import { DocNotesPanel } from "./DocNotesPanel";
 import { NotePeek } from "../notes/NotePeek";
+import { toastNoteDeleted } from "../notes/noteDelete";
 
 const MARKDOWN_RE = /\.(md|markdown)$/i;
 const MMD_RE = /\.mmd$/i;
@@ -529,17 +530,15 @@ export function ViewerText({ item, botId }: { item: PreviewItem; botId: string }
                     : null
                 }
                 onSave={(value) => useDocNotes.getState().setComment(key, peekNote.id, value)}
-                onDelete={() =>
-                  useAppStore
-                    .getState()
-                    .confirmDelete(
-                      "删除批注",
-                      "删除后不可恢复",
-                      () => useDocNotes.getState().removeNote(key, peekNote.id),
-                      "删除",
-                      true,
-                    )
-                }
+                onDelete={() => {
+                  const store = useDocNotes.getState();
+                  const list = store.notes[key] ?? [];
+                  const index = list.findIndex((item) => item.id === peekNote.id);
+                  if (index < 0) return;
+                  const removed = { ...list[index] };
+                  store.removeNote(key, peekNote.id);
+                  toastNoteDeleted(() => useDocNotes.getState().restoreNote(key, removed, index));
+                }}
                 onClose={() => useDocNotes.getState().closePeek()}
                 dialog={host}
                 touch={touch}

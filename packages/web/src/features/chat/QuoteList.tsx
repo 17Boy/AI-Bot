@@ -130,7 +130,7 @@ export function QuoteList({
     ) : null;
     if (!quote.id) {
       return (
-        <div className="quoteItem" key={index}>
+        <div className="quoteItem" key={index} data-quote-index={index}>
           {content}
           {remove}
         </div>
@@ -143,6 +143,8 @@ export function QuoteList({
         tabIndex={0}
         title="跳转到原消息"
         key={index}
+        data-quote-id={quote.id}
+        data-quote-index={index}
         onClick={(e) => {
           // 正在卡片内拖选文字时不触发跳转
           const selection = window.getSelection();

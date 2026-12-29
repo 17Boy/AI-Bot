@@ -14,29 +14,32 @@ import { NotePeek } from "../../notes/NotePeek";
 import { QuickNoteEditor } from "../../notes/QuickNoteEditor";
 import { EXCERPT_MAX_CHARS, NOTES_SEND_MAX, isTouchLayout } from "../../notes/noteShared";
 import { useAppStore } from "../../../store/appStore";
-import { isAnnotatableMessage } from "./annotatable";
-import { captureMessageRange } from "./noteText";
+import { selectionParts, type MessageSelectionPart } from "./selection";
 import {
   EMPTY_BOT_STATE,
   orderNotes,
   useMessageNotes,
   type OrderedNote,
 } from "./messageNotesStore";
-import { closeNotesPanel, exitNotesMode, findMarkForNote } from "./actions";
+import { closeNotesPanel, findMarkForNote } from "./actions";
 import { ChatNotesPanel } from "./ChatNotesPanel";
+import { toastNoteDeleted } from "../../notes/noteDelete";
 
-/** 移动端系统选区拖柄的避让高度与系统选字菜单带（不盖住拖柄和菜单） */
-const HANDLE = 22;
-const NATIVE_MENU = 60;
+/** 选区悬浮条与选区的间距 */
 const GAP = 8;
 
 interface Picked {
+  parts: MessageSelectionPart[];
+  /** 主段（第一段） */
   messageId: string;
   role: "user" | "bot";
   start: number;
   end: number;
+  /** 各段原文拼接，用于复制按钮 */
   excerpt: string;
   rect: MenuAnchor;
+  /** 选区落在同一个气泡里时记下气泡范围，用于把操作条摆在选区所在的这条消息内 */
+  bubble: MenuAnchor | null;
 }
 
 function rectAnchor(r: DOMRect): MenuAnchor {
@@ -51,11 +54,11 @@ function hostMain(el: HTMLElement | null): HTMLElement | null {
 
 /**
  * 聊天页的消息批注浮层（挂在 <main> 内，与消息流/输入框同一坐标系）：
- * - 选区悬浮条「复制｜批注」：桌面贴选区（上下翻转），移动优先底部停靠并避让选区/拖柄/系统菜单，
- *   放不下就不出入口（由批注模式条提示），不牺牲系统长按选字；
+ * - 选区悬浮条「复制｜批注」：桌面与移动共用同一条（PC 原位选字后的操作条），都紧贴选区并优先落在
+ *   选区所在气泡内，避免看起来贴到相邻消息；长按菜单在有选区时也直接给「批注」；
  * - 就近编辑器：桌面贴选区，移动贴键盘上沿（常驻取消/完成）；
- * - 单条查看层：点原文高亮/角标/就地批注条直接弹出这一条的原文与意见，可编辑、删除（不先打开列表）；
- * - 批注列表：桌面右侧栏，移动底部弹层（只在主动点「查看批注 (N)」或顶栏/气泡入口时打开）。
+ * - 单条查看层：点原文高亮/角标直接弹出这一条的原文与意见，可编辑、删除（不先打开列表）；
+ * - 批注列表：桌面右侧栏，移动底部弹层（只在主动点「查看批注 (N)」时打开）。
  */
 export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }) {
   const botId = bot.id;
@@ -98,21 +101,12 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     setBarStyle(null);
   }, []);
 
-  // 选文捕获：桌面任意可批注消息；移动只在批注模式内（非模式保留系统长按菜单与系统选字）
+  // 选文捕获：桌面与移动任意可批注消息（移动端系统选字后同样出「复制｜批注」）
   useEffect(() => {
     let timer: number | undefined;
     const run = () => {
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-        setPicked(null);
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      const elOf = (n: Node): Element | null =>
-        n.nodeType === Node.TEXT_NODE ? n.parentElement : (n as Element);
-      const startBody = elOf(range.startContainer)?.closest<HTMLElement>(".msgBody") ?? null;
-      const endBody = elOf(range.endContainer)?.closest<HTMLElement>(".msgBody") ?? null;
-      if (!startBody || startBody !== endBody || !startBody.closest("#messages")) {
         setPicked(null);
         return;
       }
@@ -126,42 +120,39 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
         setPicked(null);
         return;
       }
-      if (touch && !bs.mode) {
-        setPicked(null);
-        return;
-      }
-      const article = startBody.closest<HTMLElement>("article[data-id]");
-      const messageId = article?.dataset.id;
-      const msg = bot.messages.find((m) => m.id === messageId);
-      if (!msg || !isAnnotatableMessage(msg)) {
-        setPicked(null);
-        return;
-      }
-      const captured = captureMessageRange(startBody, range, EXCERPT_MAX_CHARS);
+      const captured = selectionParts(bot.messages);
       if (!captured) {
         setPicked(null);
         return;
       }
       if (captured.clipped) toast(`原文最多 ${EXCERPT_MAX_CHARS} 字，已取前段`);
+      const range = sel.getRangeAt(0);
       const rect = rectAnchor(range.getBoundingClientRect());
+      const elOf = (n: Node): Element | null =>
+        n.nodeType === Node.TEXT_NODE ? n.parentElement : (n as Element);
+      const bubbleEl = elOf(range.startContainer)?.closest<HTMLElement>(".bubble") ?? null;
+      const bubbleEnd = elOf(range.endContainer)?.closest<HTMLElement>(".bubble") ?? null;
+      const bubble = bubbleEl && bubbleEl === bubbleEnd ? rectAnchor(bubbleEl.getBoundingClientRect()) : null;
+      const first = captured.parts[0];
       const prev = pickedRef.current;
+      const sig = captured.parts.map((p) => `${p.messageId}:${p.start}:${p.end}`).join("|");
       if (
         prev &&
-        prev.messageId === msg.id &&
-        prev.start === captured.start &&
-        prev.end === captured.end &&
+        prev.parts.map((p) => `${p.messageId}:${p.start}:${p.end}`).join("|") === sig &&
         prev.rect.top === rect.top &&
         prev.rect.left === rect.left
       ) {
         return;
       }
       setPicked({
-        messageId: msg.id,
-        role: msg.role === "user" ? "user" : "bot",
-        start: captured.start,
-        end: captured.end,
+        parts: captured.parts,
+        messageId: first.messageId,
+        role: first.role,
+        start: first.start,
+        end: first.end,
         excerpt: captured.excerpt,
         rect,
+        bubble,
       });
     };
     const onSel = () => {
@@ -201,7 +192,8 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     };
   }, [clearPicked]);
 
-  // 悬浮条摆放：桌面贴选区上下翻转；移动底部停靠 → 选区下方（避拖柄）→ 选区上方（避系统菜单），放不下不出
+  // 悬浮条摆放（桌面与移动同一套）：紧贴选区上方/下方，并优先落在选区所在气泡内，
+  // 避免操作条跨出气泡后看起来贴在相邻消息；上下都放不下时退回底部入口上方
   const place = useCallback(() => {
     const bar = barRef.current;
     const host = hostMain(layerRef.current);
@@ -211,56 +203,49 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     const h = bar.offsetHeight;
     const w = bar.offsetWidth;
     const safe = parseFloat(getComputedStyle(host).getPropertyValue("--safe-b")) || 0;
-    const modeBar = host.querySelector<HTMLElement>(".notesModeBar");
-    const minTop = Math.max(ar.top, modeBar ? modeBar.getBoundingClientRect().bottom : ar.top) + 6;
+    const minTop = ar.top + 6;
     const maxBottom = ar.bottom - 6;
-    let bottomBar: HTMLElement | null = document.getElementById("composer");
-    if (bottomBar) {
-      const cs = getComputedStyle(bottomBar);
-      if (cs.display === "none" || bottomBar.offsetHeight < 4) bottomBar = null;
+    let bottomLimit = ar.bottom - safe;
+    const composer = document.getElementById("composer");
+    if (composer) {
+      const cs = getComputedStyle(composer);
+      if (cs.display !== "none" && composer.offsetHeight >= 4) {
+        bottomLimit = Math.min(bottomLimit, composer.getBoundingClientRect().top);
+      }
     }
-    if (!bottomBar) bottomBar = host.querySelector<HTMLElement>(".notesDock");
-    const bottomLimit = bottomBar ? bottomBar.getBoundingClientRect().top : ar.bottom - safe;
+    // 有待发批注时底部入口浮在输入框上方：选区操作条不能压住「查看批注 (N)／发送」
+    const dock = host.querySelector<HTMLElement>(".notesDock");
+    if (dock) bottomLimit = Math.min(bottomLimit, dock.getBoundingClientRect().top);
     const sel = p.rect;
     // 候选位置统一用客户区坐标算，落样式时再换回相对 main 的坐标
-    const dockTop = bottomLimit - 10 - h;
     const left = Math.max(8, Math.min((sel.left + sel.right) / 2 - w / 2 - ar.left, ar.width - w - 8));
     const absLeft = ar.left + left;
-    // 绝不遮选区：移动端还要避开拖柄与系统选字菜单带（上方 60px / 下方 22px），桌面只留 2px
-    const guard = touch
-      ? { top: sel.top - HANDLE - NATIVE_MENU, bottom: sel.bottom + HANDLE, left: sel.left, right: sel.right }
-      : { top: sel.top - 2, bottom: sel.bottom + 2, left: sel.left, right: sel.right };
-    const hitsGuard = (top: number) =>
-      absLeft < guard.right && absLeft + w > guard.left && top < guard.bottom && top + h > guard.top;
+    // 不遮选区本身（含 4px 容差）；其余只避开主区域上下沿与底部输入框/待发入口
+    const hitsSel = (top: number) =>
+      absLeft < sel.right + 4 && absLeft + w > sel.left - 4 && top < sel.bottom + 4 && top + h > sel.top - 4;
     const fits = (top: number) =>
-      top >= minTop + 4 && top + h <= maxBottom - 4 && top + h <= bottomLimit + 0.5 && !hitsGuard(top);
-
+      top >= minTop + 4 && top + h <= maxBottom - 4 && top + h <= bottomLimit + 0.5 && !hitsSel(top);
+    const aboveTop = sel.top - GAP - h;
+    const belowTop = sel.bottom + GAP;
+    const aboveFits = fits(aboveTop);
+    const belowFits = fits(belowTop);
+    const bubble = p.bubble;
+    const aboveInBubble = !!bubble && aboveTop >= bubble.top - 2;
+    const belowInBubble = !!bubble && belowTop + h <= bubble.bottom + 2;
     let chosen: { top: number; dock: boolean } | null = null;
-    if (touch) {
-      const candidates: { top: number; dock: boolean }[] = [
-        { top: dockTop, dock: true },
-        { top: sel.bottom + HANDLE + GAP, dock: false },
-        { top: sel.top - HANDLE - NATIVE_MENU - GAP - h, dock: false },
-      ];
-      for (const c of candidates) {
-        if (fits(c.top)) {
-          chosen = c;
-          break;
-        }
-      }
-      useMessageNotes.getState().setSelBlocked(botId, !chosen);
+    if (aboveFits && aboveInBubble) {
+      chosen = { top: aboveTop, dock: false };
+    } else if (belowFits && belowInBubble) {
+      chosen = { top: belowTop, dock: false };
+    } else if (aboveFits || belowFits) {
+      // 选区在气泡首/末行：气泡内放不下时，优先朝气泡内空间更大的一侧（首行放下方、末行放上方）
+      const preferAbove = bubble ? sel.top - bubble.top > bubble.bottom - sel.bottom : true;
+      chosen = preferAbove
+        ? { top: aboveFits ? aboveTop : belowTop, dock: false }
+        : { top: belowFits ? belowTop : aboveTop, dock: false };
     } else {
-      const candidates: { top: number; dock: boolean }[] = [
-        { top: sel.top - GAP - h, dock: false },
-        { top: sel.bottom + GAP, dock: false },
-        { top: dockTop, dock: true },
-      ];
-      for (const c of candidates) {
-        if (fits(c.top)) {
-          chosen = c;
-          break;
-        }
-      }
+      const dockTop = bottomLimit - 10 - h;
+      if (fits(dockTop)) chosen = { top: dockTop, dock: true };
     }
     if (!chosen) {
       setBarStyle(null);
@@ -271,26 +256,15 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
       if (prev && prev.top === top && prev.left === left && prev.dock === chosen!.dock) return prev;
       return { top, left, dock: chosen!.dock };
     });
-  }, [botId, touch]);
+  }, [touch]);
 
   useLayoutEffect(() => {
     if (!picked) {
       setBarStyle(null);
-      useMessageNotes.getState().setSelBlocked(botId, false);
       return;
     }
     place();
-  }, [picked, place, botId]);
-
-  // 批注模式条出现/收起会改变可用上沿，重排一次悬浮条
-  useEffect(() => {
-    const host = hostMain(layerRef.current);
-    const bar = host?.querySelector<HTMLElement>(".notesModeBar");
-    if (!bar || !pickedRef.current) return;
-    const ro = new ResizeObserver(() => place());
-    ro.observe(bar);
-    return () => ro.disconnect();
-  }, [place, touch]);
+  }, [picked, place]);
 
   // 移动键盘/可视区变化时重排
   useEffect(() => {
@@ -333,11 +307,7 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     flushSync(() => {
       st.openQuick({
         botId,
-        messageId: p.messageId,
-        role: p.role,
-        start: p.start,
-        end: p.end,
-        excerpt: p.excerpt,
+        parts: p.parts,
         anchor: touch ? undefined : p.rect,
       });
     });
@@ -361,9 +331,8 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     const sr = log.getBoundingClientRect();
     const boxR = box.getBoundingClientRect();
     const er = body.getBoundingClientRect();
-    // 可见带：模式条下沿（无模式条时为消息区上沿）到编辑器上沿之间
-    const modeBar = document.querySelector<HTMLElement>(".notesModeBar");
-    const topBound = Math.max(sr.top, modeBar?.getBoundingClientRect().bottom ?? sr.top);
+    // 可见带：消息区上沿到编辑器上沿之间
+    const topBound = sr.top;
     const bottomBound = Math.min(boxR.top, sr.bottom) - 12;
     const avail = bottomBound - topBound;
     if (avail > 20) {
@@ -380,6 +349,22 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
       log.scrollTop += er.bottom - bottomBound;
     }
   }, []);
+
+  // 长按菜单打开编辑器（未经过选区悬浮条）：记下原文锚点，收起后按它回正滚动位置
+  useLayoutEffect(() => {
+    if (!quick || !touch || anchorRef.current) return;
+    const log = document.getElementById("log");
+    const body = document.querySelector<HTMLElement>(
+      `#messages article[data-id="${quick.messageId}"] .msgBody`,
+    );
+    if (log && body) {
+      anchorRef.current = {
+        messageId: quick.messageId,
+        topInLog: body.getBoundingClientRect().top - log.getBoundingClientRect().top,
+        logH: log.clientHeight,
+      };
+    }
+  }, [quick, touch]);
 
   // 编辑器打开时：键盘/尺寸变化或输入自增都保持锚点可见
   useLayoutEffect(() => {
@@ -491,7 +476,7 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     };
   }, [peekId, botId]);
 
-  // 文批注模式/面板/编辑器打开时 Esc 逐层收起（优先于 App 的全局 Esc，弹窗确认时不拦截）
+  // 批注编辑器/面板/单条层打开时 Esc 逐层收起（优先于 App 的全局 Esc，弹窗确认时不拦截）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -507,8 +492,6 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
         st.cancelEditing(botId);
       } else if (cur.panelOpen) {
         closeNotesPanel(botId);
-      } else if (cur.mode) {
-        exitNotesMode(botId);
       } else return;
       e.preventDefault();
       e.stopPropagation();
@@ -521,7 +504,7 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
     (latest: string) => {
       const st = useMessageNotes.getState();
       const bs = st.bots[botId] ?? EMPTY_BOT_STATE;
-      if (bs.notes.length >= NOTES_SEND_MAX) {
+      if (bs.notes.length + (st.quick?.parts.length ?? 1) > NOTES_SEND_MAX) {
         toast(`一次最多批注 ${NOTES_SEND_MAX} 处`);
         return;
       }
@@ -604,17 +587,15 @@ export function ChatNotesLayer({ bot, onSent }: { bot: Bot; onSent: () => void }
             if (i >= 0) useMessageNotes.getState().setPeekIndex(botId, i);
           }}
           onSave={(value) => useMessageNotes.getState().setComment(botId, peekNote.id, value)}
-          onDelete={() =>
-            useAppStore
-              .getState()
-              .confirmDelete(
-                "删除批注",
-                "删除后不可恢复",
-                () => useMessageNotes.getState().removeNote(botId, peekNote.id),
-                "删除",
-                true,
-              )
-          }
+          onDelete={() => {
+            const store = useMessageNotes.getState();
+            const list = store.bots[botId]?.notes ?? [];
+            const index = list.findIndex((n) => n.id === peekNote.id);
+            if (index < 0) return;
+            const removed = { ...list[index] };
+            store.removeNote(botId, peekNote.id);
+            toastNoteDeleted(() => useMessageNotes.getState().restoreNote(botId, removed, index));
+          }}
           onClose={() => useMessageNotes.getState().closePeek(botId)}
           dialog={touch ? null : hostMain(layerRef.current)}
           touch={touch}

@@ -11,16 +11,15 @@ import {
 } from "react";
 import { useAppStore } from "../../store/appStore";
 import { Icon, type IconName } from "../../components/Icon";
-import { Avatar } from "../../components/Avatar";
 import { ActionMenu } from "../../components/ActionMenu";
 import { ImageMenuItems } from "../../components/ImageMenu";
 import type { MessageMenuState } from "./useMessageInteractions";
 import { Markdown } from "./Markdown";
 import { DocumentRow } from "./DocumentRow";
 import { QuoteList } from "./QuoteList";
-import { isAnnotatableMessage } from "./notes/annotatable";
 import { MessageNotesBlock } from "./notes/MessageNotesBlock";
 import { clearNoteMarks, wrapMessageMarks } from "./notes/noteText";
+import { selectionParts, type SelectionCapture } from "./notes/selection";
 import { focusChatNote } from "./notes/actions";
 import { EMPTY_BOT_STATE, orderNotes, type OrderedNote, useMessageNotes } from "./notes/messageNotesStore";
 import { buildIndex } from "../viewer/docText";
@@ -174,6 +173,7 @@ function FileMenuItems({
 /** 消息操作浮层：移动端长按与桌面右键共用同一份菜单 */
 export function MessageMenu({
   menu,
+  messages,
   serverId,
   botId,
   onCopy,
@@ -186,13 +186,15 @@ export function MessageMenu({
   onClose,
 }: {
   menu: MessageMenuState;
+  /** 当前消息窗口：选区归属（含引用块归原消息）要按其中可批注的消息判断 */
+  messages: MessageView[];
   /** 当前后端与 Bot：个人待办按后端 + 会话归属 */
   serverId: string;
   botId: string;
   onCopy: () => void;
   onReply: () => void;
-  /** 进入消息批注模式（移动端长按菜单；普通可批注消息提供） */
-  onAnnotate?: () => void;
+  /** 移动端长按菜单「批注」：直接对当前选中文字（按归属消息分段）打开编辑器（有选区时提供） */
+  onAnnotate?: (selection: SelectionCapture) => void;
   canOpenFolder: boolean;
   onOpenFolder: (path: string) => void;
   onPreview: () => void;
@@ -204,6 +206,52 @@ export function MessageMenu({
     ? attachmentTodoSource(serverId, botId, role, menu.message.id, menu.file)
     : null;
   const messageSource = messageTodoSource(serverId, botId, menu.message);
+  // 长按会同时唤起系统选字与消息菜单：菜单打开期间跟随选区，有落在这条消息内（正文或引用块）的选区就多给一项「批注」。
+  // 点「批注」时按在按钮上可能让系统收起选区，这里只保留最近一次有效选区、不因选区消失而撤掉按钮。
+  const canSelectText =
+    !menu.image &&
+    !menu.file &&
+    isTouchLayout();
+  // 先只看这条消息内（正文/引用块）有没有选区，决定菜单是否给「批注」；有则按整个选区归属段打开，
+  // 这样跨消息选区在任一被选消息的长按菜单里点「批注」也会把各段一起带上，不会只批一半。
+  const readSelection = () => {
+    if (!canSelectText) return null;
+    const article = document.querySelector<HTMLElement>(
+      `#messages article[data-id="${CSS.escape(menu.message.id)}"]`,
+    );
+    const local = selectionParts(messages, article);
+    if (!local) return null;
+    return selectionParts(messages) ?? local;
+  };
+  const [selection, setSelection] = useState<SelectionCapture | null>(() => readSelection());
+  useEffect(() => {
+    if (!canSelectText) return;
+    let timer: number | undefined;
+    const read = () => {
+      const next = readSelection();
+      if (!next) return;
+      setSelection((prev) => {
+        if (!prev || prev.parts.length !== next.parts.length) return next;
+        const same = prev.parts.every(
+          (p, i) =>
+            p.messageId === next.parts[i].messageId &&
+            p.start === next.parts[i].start &&
+            p.end === next.parts[i].end,
+        );
+        return same ? prev : next;
+      });
+    };
+    read();
+    const onSel = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(read, 60);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSel);
+    };
+  }, [canSelectText, menu.message, messages]);
   return (
     <ActionMenu
       anchor={menu.anchor}
@@ -277,11 +325,11 @@ export function MessageMenu({
               <span>预览</span>
             </button>
           )}
-          {onAnnotate && isTouchLayout() && isAnnotatableMessage(menu.message) && (
+          {onAnnotate && selection && (
             <button
               type="button"
               onClick={() => {
-                onAnnotate();
+                onAnnotate(selection);
                 onClose();
               }}
             >
@@ -941,8 +989,6 @@ export interface MessageItemProps {
   bot: Bot;
   /** 当前后端 id：个人待办按后端 + 会话归属 */
   serverId: string;
-  /** 这一条是末尾消息，Bot 正在运行或刚提问等待回答时由它挂头像 */
-  live: boolean;
   /** 这条失败提示是当前可继续的失败（最新消息、在最新窗口、Bot 空闲） */
   failureCurrent?: boolean;
   /** 这条失败提示上的继续操作正在进行（按钮禁用） */
@@ -951,7 +997,7 @@ export interface MessageItemProps {
   album: AlbumInfo;
   /** 等待出字时的状态文案，按真实状态推导 */
   thinkingLabel: string;
-  /** 触屏长按中：禁用选字与系统长按呼出并给出按压反馈 */
+  /** 触屏长按中：只做轻微按压反馈，不禁用选字与系统长按呼出 */
   pressing: boolean;
   onPointerDown: (e: PointerEvent<HTMLElement>) => void;
   onPointerUp: (e: PointerEvent<HTMLElement>) => void;
@@ -976,7 +1022,6 @@ export function MessageItem({
   index,
   bot,
   serverId,
-  live,
   failureCurrent = false,
   failureBusy = false,
   album,
@@ -1014,8 +1059,6 @@ export function MessageItem({
       : `发给 ${m.peer.name}`
     : wake;
   const peerMessage = m.role === "bot" && !!peerWake;
-  const pendingQuestion =
-    m.role === "bot" && live && !!m.question && !m.question.answered;
   const tools: ReactNode = chat ? (
     <MessageTools onCopy={onCopy} onReply={onReply} />
   ) : null;
@@ -1134,12 +1177,6 @@ export function MessageItem({
         ) : (
           <>
             <div className="msgRow">
-              {/* 待回答的提问也让头像跟在气泡左侧第一行，不再单独占一行浮在上方 */}
-              {pendingQuestion && (
-                <span className="msgAvatar">
-                  <Avatar bot={bot} status={bot.status} />
-                </span>
-              )}
               <div className="bubbleRow">
                 {peerMessage ? (
                   <PeerMessage wake={peerWake} text={m.text} />

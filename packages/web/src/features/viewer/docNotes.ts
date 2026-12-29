@@ -107,6 +107,8 @@ interface DocNotesState {
   cancelEditing: () => void;
   saveEditing: (latest?: string) => void;
   removeNote: (key: string, id: string) => void;
+  /** 短时撤销删除：按原数组位置放回原条目（保留失败态/原文/意见/id） */
+  restoreNote: (key: string, note: DocNote, index: number) => void;
   setStatus: (key: string, ids: string[], status: DocNoteStatus, messageId?: string) => void;
   /** source=peek 只记当前条不改滚动（点高亮弹单条查看层时用） */
   setActive: (id: string | null, source: "doc" | "list" | "peek") => void;
@@ -258,6 +260,14 @@ export const useDocNotes = create<DocNotesState>()(
         if (s.activeId === id) s.activeId = null;
         if (s.editing?.id === id) s.editing = null;
         if (s.peekId === id) s.peekId = null;
+      }),
+    restoreNote: (key, note, index) =>
+      set((s) => {
+        const list = s.notes[key] ?? [];
+        if (list.some((item) => item.id === note.id)) return;
+        const next = [...list];
+        next.splice(Math.max(0, Math.min(index, next.length)), 0, { ...note });
+        s.notes[key] = next;
       }),
     setStatus: (key, ids, status, messageId) =>
       set((s) => {

@@ -82,52 +82,8 @@
   background: var(--card);
 }
 
-/* ---------- 移动端批注模式条：只留模式状态与退出，尽量压低高度 ---------- */
-.notesModeBar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 2px 6px 2px 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
-  font-size: 12.5px;
-}
-.notesModeBar > svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--accent);
-}
-.notesModeText {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--ink);
-}
-.notesModeBar .secondary {
-  flex: none;
-  min-height: 28px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
-  background: transparent;
-  color: var(--ink);
-  font-size: 12px;
-}
-@media (hover: hover) and (pointer: fine) {
-  .notesModeBar .secondary:hover {
-    background: color-mix(in srgb, var(--ink) 8%, transparent);
-  }
-}
-.notesModeBar .secondary:active {
-  background: color-mix(in srgb, var(--ink) 14%, transparent);
-}
-/* 批注模式内主输入框让位（保留已输入草稿，退出模式恢复） */
-main.notes-mode #composer {
+/* 长按消息菜单打开时让位：菜单已含「复制」「批注」，选区操作条不再与菜单叠在一起 */
+main:has(.msgMenu:popover-open) .notesSelbar {
   display: none;
 }
 
@@ -192,27 +148,6 @@ main.notes-mode #composer {
   opacity: 0.5;
 }
 
-/* ---------- 顶栏批注入口 ---------- */
-.notesEntry {
-  position: relative;
-}
-.notesBadge {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #181521;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 15px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
 /* ---------- 就地高亮：草稿底纹、已发送细下划线、当前批注加深 ---------- */
 mark.mk {
   padding: 1px 0;
@@ -224,7 +159,8 @@ mark.mk {
   -webkit-user-select: text;
   user-select: text;
 }
-mark.mk::after {
+/* 序号角标只属于待发（draft/sending/failed）高亮：已发送高亮没有 data-n，不再渲染空圆点 */
+mark.mk[data-n]::after {
   content: attr(data-n);
   display: inline-block;
   min-width: 14px;
@@ -267,7 +203,7 @@ mark.mk[data-active] {
 .out .bubble mark.mk[data-active] {
   background: color-mix(in srgb, var(--side) 52%, transparent);
 }
-.out .bubble mark.mk::after {
+.out .bubble mark.mk[data-n]::after {
   background: var(--side);
   color: var(--ink);
 }
@@ -874,10 +810,6 @@ main:has(> .notesLayer > .notesPanel:not(.notesSheet)) .notesDock {
   }
   .notesSelbar button:last-child {
     border-radius: 0 11px 11px 0;
-  }
-  .notesModeBar .secondary {
-    min-height: 36px;
-    padding: 2px 12px;
   }
   .noteQuick .qfoot button {
     min-height: 44px;

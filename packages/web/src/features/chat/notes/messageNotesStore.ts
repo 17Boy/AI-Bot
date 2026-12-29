@@ -28,16 +28,35 @@ export interface OrderedNote extends MessageNoteDraft {
   number: number;
 }
 
-/** 选文后打开的轻量编辑器 */
-export interface ChatQuick {
-  botId: string;
+/** 一次选区的归属段（跨消息/引用块+正文时可能多段，完成时各落一条草稿、共用同一意见） */
+export interface ChatQuickPart {
   messageId: string;
   role: "user" | "bot";
   start: number;
   end: number;
   excerpt: string;
+}
+
+/** 选文后打开的轻量编辑器 */
+export interface ChatQuick {
+  botId: string;
+  /** 选区各段所属消息（至少一段）；单消息选区只有一段 */
+  parts: ChatQuickPart[];
+  /** 主段（第一段）的消息 id，用于滚动锚点 */
+  messageId: string;
+  role: "user" | "bot";
+  start: number;
+  end: number;
+  /** 各段原文拼起来用于编辑器展示 */
+  excerpt: string;
   comment: string;
   /** 桌面贴选区摆放用的客户区矩形；触屏不用（贴底部） */
+  anchor?: MenuAnchor;
+}
+
+export interface ChatQuickInput {
+  botId: string;
+  parts: ChatQuickPart[];
   anchor?: MenuAnchor;
 }
 
@@ -51,10 +70,6 @@ export interface ChatNotesBotState {
   /** 移动端底部弹层档位 */
   sheet: "half" | "full";
   activeId: string | null;
-  /** 移动端消息批注模式（长按菜单进入，之后交给系统选字可连续选） */
-  mode: boolean;
-  /** 选区悬浮条放不下（不牺牲系统选字，仅模式条提示） */
-  selBlocked: boolean;
   sending: boolean;
   editing: { id: string; comment: string } | null;
   /** 点原文高亮/编号/就地批注条弹出的单条查看编辑层：同一处高亮可覆盖多条（按 ids 切换） */
@@ -79,8 +94,6 @@ export const emptyBotState = (): ChatNotesBotState => ({
   panelOpen: false,
   sheet: "half",
   activeId: null,
-  mode: false,
-  selBlocked: false,
   sending: false,
   editing: null,
   peek: null,
@@ -97,8 +110,8 @@ interface MessageNotesState {
   seq: number;
 
   patchBot: (botId: string, patch: ChatNotesPatch) => void;
-  /** 选文入口：打开轻量编辑器（不打开列表） */
-  openQuick: (input: Omit<ChatQuick, "comment">) => void;
+  /** 选文入口：打开轻量编辑器（不打开列表）；跨消息/引用选区按归属段传入 parts */
+  openQuick: (input: ChatQuickInput) => void;
   setQuickComment: (comment: string) => void;
   cancelQuick: () => void;
   /** 轻量编辑器点「完成」：加入草稿并收起编辑器，列表保持原来的状态 */
@@ -113,13 +126,13 @@ interface MessageNotesState {
   setPanelOpen: (botId: string, open: boolean) => void;
   togglePanel: (botId: string) => void;
   setSheet: (botId: string, sheet: "half" | "full") => void;
-  setMode: (botId: string, mode: boolean) => void;
-  setSelBlocked: (botId: string, blocked: boolean) => void;
   startEditing: (botId: string, id: string) => void;
   setEditingComment: (botId: string, comment: string) => void;
   cancelEditing: (botId: string) => void;
   saveEditing: (botId: string, latest?: string) => void;
   removeNote: (botId: string, id: string) => void;
+  /** 短时撤销删除：按原数组位置放回原条目（保留失败态/原文/意见/id） */
+  restoreNote: (botId: string, note: MessageNoteDraft, index: number) => void;
   setReply: (botId: string, text: string) => void;
   setReplyOpen: (botId: string, open: boolean) => void;
   addFiles: (botId: string, files: File[]) => void;
@@ -166,8 +179,21 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
   openQuick: (input) =>
     set((s) => {
       const cur = s.bots[input.botId] ?? EMPTY_BOT_STATE;
+      const parts = input.parts.filter((p) => p.excerpt.trim() !== "");
+      if (parts.length === 0) return {};
+      const first = parts[0];
       return {
-        quick: { ...input, comment: "" },
+        quick: {
+          botId: input.botId,
+          parts,
+          messageId: first.messageId,
+          role: first.role,
+          start: first.start,
+          end: first.end,
+          excerpt: parts.map((p) => p.excerpt).join("\n\n"),
+          comment: "",
+          ...(input.anchor ? { anchor: input.anchor } : {}),
+        },
         bots: { ...s.bots, [input.botId]: { ...cur, panelOpen: false, editing: null, peek: null } },
       };
     }),
@@ -177,30 +203,31 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
   addQuickDraft: (comment) => {
     const s = get();
     const q = s.quick;
-    if (!q) return null;
-    const id = uid();
+    if (!q || q.parts.length === 0) return null;
     const cur = s.bots[q.botId] ?? EMPTY_BOT_STATE;
-    const note: MessageNoteDraft = {
-      id,
-      messageId: q.messageId,
-      role: q.role,
-      excerpt: q.excerpt,
-      comment: comment.trim(),
-      start: q.start,
-      end: q.end,
+    const text = comment.trim();
+    const added: MessageNoteDraft[] = q.parts.map((part, i) => ({
+      id: uid(),
+      messageId: part.messageId,
+      role: part.role,
+      excerpt: part.excerpt,
+      comment: text,
+      start: part.start,
+      end: part.end,
       status: "draft",
-      seq: s.seq,
-    };
+      seq: s.seq + i,
+    }));
+    const firstId = added[0].id;
     return (
       set({
-        seq: s.seq + 1,
+        seq: s.seq + added.length,
         quick: null,
         bots: {
           ...s.bots,
-          [q.botId]: { ...cur, notes: [...cur.notes, note], activeId: id, peek: null },
+          [q.botId]: { ...cur, notes: [...cur.notes, ...added], activeId: firstId, peek: null },
         },
       }),
-      id
+      firstId
     );
   },
   setActive: (botId, id) => get().patchBot(botId, { activeId: id }),
@@ -243,13 +270,6 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
     get().setPanelOpen(botId, !cur.panelOpen);
   },
   setSheet: (botId, sheet) => get().patchBot(botId, { sheet }),
-  setMode: (botId, mode) => get().patchBot(botId, { mode, selBlocked: false }),
-  setSelBlocked: (botId, selBlocked) =>
-    set((s) => {
-      const cur = s.bots[botId] ?? EMPTY_BOT_STATE;
-      if (cur.selBlocked === selBlocked) return {};
-      return { bots: { ...s.bots, [botId]: { ...cur, selBlocked } } };
-    }),
   startEditing: (botId, id) => {
     const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
     const note = cur.notes.find((n) => n.id === id);
@@ -285,6 +305,13 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
       activeId: cur.activeId === id ? null : cur.activeId,
       ...(peek !== cur.peek ? { peek } : {}),
     });
+  },
+  restoreNote: (botId, note, index) => {
+    const cur = get().bots[botId] ?? EMPTY_BOT_STATE;
+    if (cur.notes.some((n) => n.id === note.id)) return;
+    const notes = [...cur.notes];
+    notes.splice(Math.max(0, Math.min(index, notes.length)), 0, { ...note });
+    get().patchBot(botId, { notes });
   },
   setReply: (botId, text) => get().patchBot(botId, { reply: text }),
   setReplyOpen: (botId, replyOpen) => get().patchBot(botId, { replyOpen }),
@@ -322,8 +349,8 @@ export const useMessageNotes = create<MessageNotesState>()((set, get) => ({
       editing: null,
       // 单条查看层指向本次发送的条目时一并收起（已发送不再可编辑）
       peek: cur.peek && cur.peek.ids.some((id) => ids.has(id)) ? null : cur.peek,
-      // 手机：发送成功即收起弹层并退出批注模式，回到普通聊天（桌面固定面板保持打开，无批注模式）
-      ...(sent.touch ? { panelOpen: false, mode: false } : {}),
+      // 手机：发送成功即收起弹层回到普通聊天（桌面固定面板保持打开）
+      ...(sent.touch ? { panelOpen: false } : {}),
     });
   },
   restoreAttempt: (botId, sent) => {

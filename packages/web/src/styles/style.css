@@ -876,12 +876,7 @@ article[data-flash] .msgMedia {
 .tools svg {
   width: 15px;
 }
-/* 触屏长按中：禁用系统长按呼出与选字，松手即恢复正文可选；轻微缩放给按压反馈 */
-article.pressing {
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
+/* 触屏长按中：轻微缩放给按压反馈；不禁用系统选字，长按直接唤起系统选字与菜单 */
 .bubble,
 .peerRow,
 .attachBlock {
@@ -2115,6 +2110,23 @@ footer {
   max-width: 90%;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+#toast:popover-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#toast .toastUndo {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px 2px;
+  cursor: pointer;
 }
 #settingsModal {
   width: min(900px, calc(100vw - 48px));

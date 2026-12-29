@@ -5,6 +5,7 @@ import type {
   ModalState,
   PanelKey,
   StoreSet,
+  ToastAction,
 } from "./types";
 import { defaultPrefs } from "./types";
 import { locateBot } from "./helpers";
@@ -37,6 +38,7 @@ const initialState = {
   settingsOpen: false,
   modal: null as ModalState | null,
   toast: null as string | null,
+  toastAction: null as ToastAction | null,
   contextMenu: null,
   viewer: null,
   frp: null as import("@sbot/protocol").FrpView | null,
@@ -49,16 +51,26 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export const useAppStore = create<AppState>()(
   immer<AppState>((rawSet, get) => {
     const set: StoreSet = rawSet as unknown as StoreSet;
-    const showToast = (msg: string) => {
+    const hideToast = () => {
+      clearTimeout(toastTimer);
+      set((s) => {
+        s.toast = null;
+        s.toastAction = null;
+      });
+    };
+    // 带操作（如「撤销」）的 toast 留 5 秒可点，普通提示 2 秒
+    const showToast = (msg: string, action?: ToastAction) => {
       set((s) => {
         s.toast = msg;
+        s.toastAction = action ?? null;
       });
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         set((s) => {
           s.toast = null;
+          s.toastAction = null;
         });
-      }, 2000);
+      }, action ? 5000 : 2000);
     };
 
     return {
@@ -113,6 +125,7 @@ export const useAppStore = create<AppState>()(
           s.modal = { kind: "confirm", title, text, action, ...(label ? { label } : {}), ...(reversible ? { reversible } : {}) };
         }),
       showToast,
+      hideToast,
       openContextMenu: (botId, x, y) =>
         set((s) => {
           s.contextMenu = { botId, x, y };
