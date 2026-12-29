@@ -12,10 +12,10 @@ import { localTimeText } from "@sbot/runtime";
 import { truncatedToolCallRecoveryHook } from "./truncationRecovery.ts";
 import { createCompactionHooks } from "./compactionHooks.ts";
 import { sharedBotPromptSections } from "./sharedPrompts.ts";
-import { endTurnIf, fail, ok, silentFinish } from "./toolResult.ts";
+import { endTurnIf, fail, ok, silentFinish, type ToolResult } from "./toolResult.ts";
 import { TOOL_NAME_PROBE, extensionToolNames } from "./toolNames.ts";
 import { formatEnvConfig, formatOtherBot, formatOtherBotIdentity, formatWorkerInfo, timeText } from "./infoFormat.ts";
-import { badRequest, isDirectory } from "./util.ts";
+import { badRequest, errMessage, isDirectory } from "./util.ts";
 
 function readIfPresent(file: string): string | undefined {
   try {
@@ -210,11 +210,6 @@ const MATTER_HANDLED_STATUSES = ["pending", "processing", "handled"] as const;
 const VALIDATION_STATUSES = ["pending", "passed", "rejected", "stale"] as const;
 const DELIVERY_STATUSES = ["pending", "delivered"] as const;
 
-function enumValue<T extends readonly string[]>(value: string, values: T, name: string): T[number] {
-  if (!values.includes(value)) throw badRequest(`${name} 无效：${value}；可选值：${values.join(" / ")}`, "invalid_matter_state");
-  return value as T[number];
-}
-
 const MATTER_EVENT_PAYLOAD_MARK = "|payload:";
 const MATTER_LIST_EVENT_LIMIT = 20;
 
@@ -224,66 +219,163 @@ function readableEventSource(source: string): string {
   return index < 0 ? source : source.slice(0, index);
 }
 
-function memoryTools(host: CoreHost, botId: string): ToolRegistration[] {
-  const run = async <T>(operation: () => Promise<T> | T) => {
-    try {
-      return ok(JSON.stringify(await operation()));
-    } catch (error) {
-      return fail(error);
+type ActionArgs = Record<string, any>;
+type ActionSpec = {
+  /** 该分支允许的字段（不含 action）；传入其他顶层字段会被拒绝 */
+  allowed: readonly string[];
+  /** 必填字段：只要求出现，空串是否合法由分支既有校验/宿主判断 */
+  required?: readonly string[];
+  /** 必填且不能为空串（沿用旧 pre-check 语义） */
+  nonEmpty?: readonly string[];
+  enums?: ReadonlyArray<{ key: string; label: string; values: readonly string[] }>;
+  usage: string;
+  help: { summary: string; params: string; returns: string };
+  encode: "json" | "text";
+  run: (args: ActionArgs) => unknown | Promise<unknown>;
+};
+
+/** 参数/动作错误：带该子命令的最短可用用法与 help 指引 */
+function usageFail(message: string, usage?: string): ToolResult {
+  const tail = usage ? `\n用法：${usage}\n完整参数与返回用 action:"help" 查看` : `\n完整参数与返回用 action:"help" 查看`;
+  return fail(new Error(`${message}${tail}`));
+}
+
+function actionHelpText(domain: string, actions: Record<string, ActionSpec>, intro?: string): string {
+  const lines = [`${domain} 子命令（调用形式：${domain}({ action: "<子命令>", ...参数 })，action 必填）`];
+  if (intro) lines.push(intro);
+  for (const [name, spec] of Object.entries(actions)) {
+    lines.push(`- ${name}：${spec.help.summary}`);
+    lines.push(`  参数：${spec.help.params}`);
+    lines.push(`  返回：${spec.help.returns}`);
+    lines.push(`  用法：${spec.usage}`);
+  }
+  lines.push("- help：查看本列表，不访问数据");
+  lines.push(`  用法：${domain}({ action:"help" })`);
+  return lines.join("\n");
+}
+
+async function runActionTool(domain: string, actions: Record<string, ActionSpec>, intro: string | undefined, rawArgs: ActionArgs): Promise<ToolResult> {
+  const action = typeof rawArgs.action === "string" ? rawArgs.action.trim() : "";
+  const names = [...Object.keys(actions), "help"];
+  if (action === "") return usageFail(`${domain} 需要 action（子命令）。可选：${names.join(" / ")}`);
+  if (action === "help") {
+    const extra = Object.keys(rawArgs).filter((key) => key !== "action" && rawArgs[key] !== undefined);
+    if (extra.length > 0) return usageFail(`${domain} help 不接受参数 ${extra.join("、")}。`, `${domain}({ action:"help" })`);
+    return ok(actionHelpText(domain, actions, intro));
+  }
+  const spec = actions[action];
+  if (!spec) return usageFail(`${domain} 未知子命令：${action}。可选：${names.join(" / ")}`);
+  const inapplicable = Object.keys(rawArgs).filter((key) => key !== "action" && rawArgs[key] !== undefined && !spec.allowed.includes(key));
+  if (inapplicable.length > 0) return usageFail(`${domain} ${action} 不接受参数 ${inapplicable.join("、")}。`, spec.usage);
+  for (const key of spec.required ?? []) {
+    if (rawArgs[key] === undefined) return usageFail(`${domain} ${action} 缺少必填参数 ${key}。`, spec.usage);
+  }
+  for (const key of spec.nonEmpty ?? []) {
+    if (rawArgs[key] === undefined || rawArgs[key] === "") return usageFail(`${domain} ${action} 缺少必填参数 ${key}。`, spec.usage);
+  }
+  for (const rule of spec.enums ?? []) {
+    const value = rawArgs[rule.key];
+    if (value !== undefined && !rule.values.includes(String(value))) {
+      return usageFail(`${rule.label}无效：${String(value)}；可选值：${rule.values.join(" / ")}。`, spec.usage);
     }
-  };
-  return [
-    defineTool({
-      name: "memory_list",
-      description: "列出 Bot 的长期记忆 Markdown 文件及其内容。事项状态、待答问题、Worker 执行和交付状态不依赖记忆文件。",
-      parameters: obj({}),
-      execute: async () => run(() => host.listMemory(botId)),
-    }),
-    defineTool({
-      name: "memory_read",
-      description: "读取指定的长期记忆 Markdown 文件。name 是相对 memory/ 的 .md 路径。",
-      parameters: obj({ name: str() }),
-      execute: async (args) => run(async () => {
+  }
+  try {
+    const result = await spec.run(rawArgs);
+    return ok(spec.encode === "text" ? String(result) : JSON.stringify(result));
+  } catch (error) {
+    return fail(new Error(`${errMessage(error)}\n参数与返回用 ${domain}({ action:"help" }) 查看`));
+  }
+}
+
+function memoryTool(host: CoreHost, botId: string): ToolRegistration {
+  const actions: Record<string, ActionSpec> = {
+    list: {
+      allowed: [],
+      usage: "memory({ action:\"list\" })",
+      help: {
+        summary: "列出 Bot 的长期记忆 Markdown 文件及其内容；事项状态、待答问题、Worker 执行和交付状态不依赖记忆文件。",
+        params: "无",
+        returns: "JSON 文件数组，每项含 name 与 content",
+      },
+      encode: "json",
+      run: () => host.listMemory(botId),
+    },
+    read: {
+      allowed: ["name"],
+      required: ["name"],
+      usage: "memory({ action:\"read\", name })",
+      help: {
+        summary: "读取指定的长期记忆 Markdown 文件。",
+        params: "name: string（必填，相对 memory/ 的 .md 路径）",
+        returns: "JSON 记忆文件（含 name 与 content）；文件不存在时报记忆文件不存在（memory_not_found）",
+      },
+      encode: "json",
+      run: async (args) => {
         const files = await host.listMemory(botId);
         const file = files.find((item) => item.name === args.name.trim());
         if (!file) throw badRequest(`记忆文件不存在：${args.name}`, "memory_not_found");
         return file;
-      }),
-    }),
-    defineTool({
-      name: "memory_write",
-      description: "原子写入或改名后写入长期记忆 Markdown 文件；只接受相对 .md 路径。成功只返回文件名与字符数，不回传记忆内容；要看内容用 memory_read。",
-      parameters: obj({ name: str(), content: str(), oldName: opt(str()) }),
-      execute: async (args) => run(async () => {
+      },
+    },
+    write: {
+      allowed: ["name", "content", "oldName"],
+      required: ["name", "content"],
+      usage: "memory({ action:\"write\", name, content, oldName? })",
+      help: {
+        summary: "原子写入或改名后写入长期记忆 Markdown 文件；只接受相对 .md 路径。",
+        params: "name: string（必填，相对 memory/ 的 .md 路径）；content: string（必填）；oldName?: string（改名前的旧路径）",
+        returns: "JSON { name, oldName?, chars }；只返回文件名与字符数，不回传记忆内容，要看内容用 action:\"read\"",
+      },
+      encode: "json",
+      run: async (args) => {
         const name = args.name.trim();
-        const oldName = args.oldName?.trim() || undefined;
+        const oldName = typeof args.oldName === "string" ? args.oldName.trim() || undefined : undefined;
         await host.saveMemory(botId, { name, content: args.content, ...(oldName ? { oldName } : {}) });
         return { name, ...(oldName && oldName !== name ? { oldName } : {}), chars: args.content.length };
-      }),
+      },
+    },
+    delete: {
+      allowed: ["name"],
+      required: ["name"],
+      usage: "memory({ action:\"delete\", name })",
+      help: {
+        summary: "删除指定的长期记忆 Markdown 文件；核心记忆文件不能删除。",
+        params: "name: string（必填，相对 memory/ 的 .md 路径）",
+        returns: "JSON 删除后的记忆文件数组；核心记忆文件报 core_memory 错误",
+      },
+      encode: "json",
+      run: (args) => host.deleteMemory(botId, args.name.trim()),
+    },
+  };
+  const intro = "name 是相对 memory/ 的 .md 路径。事项状态、待答问题、Worker 执行和交付状态不依赖记忆文件。";
+  return defineTool({
+    name: "memory",
+    description:
+      "长期记忆工具（子命令）：action 必填，取 list / read / write / delete / help。list 查全部记忆文件及内容；read/delete 需 name；write 需 name、content，可选 oldName 改名，成功只回文件名与字符数、不回传正文。完整参数与返回用 action:\"help\" 查看；参数错误会附用法。",
+    parameters: obj({
+      action: opt(str({ description: "子命令：list / read / write / delete / help（必填）" })),
+      name: opt(str()),
+      content: opt(str()),
+      oldName: opt(str()),
     }),
-    defineTool({
-      name: "memory_delete",
-      description: "删除指定的长期记忆 Markdown 文件；核心记忆文件不能删除。",
-      parameters: obj({ name: str() }),
-      execute: async (args) => run(() => host.deleteMemory(botId, args.name.trim())),
-    }),
-  ];
+    execute: async (args) => runActionTool("memory", actions, intro, args as ActionArgs),
+  });
 }
 
-function matterTools(host: CoreHost, botId: string): ToolRegistration[] {
-  const run = async <T>(operation: () => Promise<T> | T) => {
-    try {
-      return ok(JSON.stringify(await operation()));
-    } catch (error) {
-      return fail(error);
-    }
-  };
-  return [
-    defineTool({
-      name: "matter_list",
-      description: "列出当前 Bot 的事项、目标版本、状态、待决定项与交付物。默认只含未结事项（delivered/cancelled 不含；includeClosed=true 才含）及其交付物；事件只给未处理（pending/processing）中最近的 eventLimit 条（默认 20，0 为不含事件；includeClosed=true 时含已处理事件，同样受 eventLimit 限制），事件 source 只留来源前缀、不输出 |payload: 后的编码负载。返回值 omitted 写明省略了什么、各多少条；被省略的数据仍在持久记录里。",
-      parameters: obj({ includeClosed: opt(bool()), eventLimit: opt(num()) }),
-      execute: async (args) => run(() => {
+function matterTool(host: CoreHost, botId: string): ToolRegistration {
+  const actions: Record<string, ActionSpec> = {
+    list: {
+      allowed: ["includeClosed", "eventLimit"],
+      usage: "matter({ action:\"list\", includeClosed?, eventLimit? })",
+      help: {
+        summary: "列出事项、目标版本、状态、待决定项、交付物与事件。",
+        params:
+          "includeClosed?: boolean（默认 false，只含未结事项，不含 delivered/cancelled；true 才含已结束事项与已处理事件）；eventLimit?: number（默认 20，0 为不含事件；只保留最近 N 条）",
+        returns:
+          "JSON { matters, events, deliverables, nextSequence, omitted{closedMatters, closedMatterDeliverables, eventsByStatus, eventsByLimit, eventSourcePayload} }；事件 source 只留来源前缀、不输出 |payload: 后编码负载；被省略的数据仍在持久记录里",
+      },
+      encode: "json",
+      run: (args) => {
         const state = host.listMatterState(botId);
         const includeClosed = args.includeClosed === true;
         const eventLimit = args.eventLimit === undefined ? MATTER_LIST_EVENT_LIMIT : Math.max(0, Math.floor(args.eventLimit));
@@ -306,60 +398,241 @@ function matterTools(host: CoreHost, botId: string): ToolRegistration[] {
             eventSourcePayload: "事件 source 的 payload 编码负载已省略（存储未改动）",
           },
         };
-      }),
-    }),
-    defineTool({
-      name: "matter_create",
-      description: "创建一个事项（初始状态 active）。只建用户明确交办的任务；事项可以没有 Worker；worker 自检不等于验收。",
-      parameters: obj({ title: str(), goal: str() }),
-      execute: async (args) => run(() => host.createMatter(botId, { title: args.title, goal: args.goal })),
-    }),
-    defineTool({
-      name: "matter_update",
-      description: "更新事项目标或状态；修改 goal 会产生新的目标版本。status 合法值：active（进行中）/ waiting_user（待用户决定或外部条件）/ blocked（已阻塞）/ reviewing（验收中）/ ready_to_deliver（待交付）/ delivered（已交付用户，关闭）/ cancelled（被取消、被取代或不再跟进，关闭）。交付给用户或确认取消/被取代时才改为 delivered/cancelled；尚待验收、待交付或等用户决定的不要误改为关闭态。",
-      parameters: obj({ matterId: str(), title: opt(str()), goal: opt(str()), status: opt(str()), pendingDecision: opt(str()) }),
-      execute: async (args) => run(() => host.updateMatter(botId, args.matterId, {
+      },
+    },
+    create: {
+      allowed: ["title", "goal"],
+      required: ["title", "goal"],
+      usage: "matter({ action:\"create\", title, goal })",
+      help: {
+        summary: "创建一个事项（初始状态 active）；只建用户明确交办的任务，事项可以没有 Worker，worker 自检不等于验收。",
+        params: "title: string（必填）；goal: string（必填）",
+        returns: "JSON 事项对象",
+      },
+      encode: "json",
+      run: (args) => host.createMatter(botId, { title: args.title, goal: args.goal }),
+    },
+    update: {
+      allowed: ["matterId", "title", "goal", "status", "pendingDecision"],
+      required: ["matterId"],
+      enums: [{ key: "status", label: "事项状态", values: MATTER_STATUSES }],
+      usage: "matter({ action:\"update\", matterId, title?, goal?, status?, pendingDecision? })",
+      help: {
+        summary: "更新事项标题、目标、状态或待决定项；修改 goal 会产生新的目标版本。",
+        params:
+          "matterId: string（必填）；title?: string；goal?: string；status?: active|waiting_user|blocked|reviewing|ready_to_deliver|delivered|cancelled；pendingDecision?: string（传空串清空）",
+        returns:
+          "JSON 更新后的事项。交付给用户或确认取消/被取代时才改为 delivered/cancelled；尚待验收、待交付或等用户决定的不要误改为关闭态",
+      },
+      encode: "json",
+      run: (args) => host.updateMatter(botId, args.matterId, {
         ...(args.title !== undefined ? { title: args.title } : {}),
         ...(args.goal !== undefined ? { goal: args.goal } : {}),
-        ...(args.status !== undefined ? { status: enumValue(args.status, MATTER_STATUSES, "事项状态") } : {}),
+        ...(args.status !== undefined ? { status: args.status } : {}),
         ...(args.pendingDecision !== undefined ? { pendingDecision: args.pendingDecision } : {}),
-      })),
-    }),
-    defineTool({
-      name: "matter_event_append",
-      description: "为事项记录一个事件；用于调度和恢复，不代表事件已经处理。",
-      parameters: obj({ type: str(), source: str(), priority: str(), matterId: opt(str()), eventId: opt(str()) }),
-      execute: async (args) => run(() => host.appendMatterEvent(botId, {
-        type: args.type, source: args.source, priority: enumValue(args.priority, MATTER_PRIORITIES, "事件优先级"),
+      }),
+    },
+    event_append: {
+      allowed: ["type", "source", "priority", "matterId", "eventId"],
+      required: ["type", "source", "priority"],
+      enums: [{ key: "priority", label: "事件优先级", values: MATTER_PRIORITIES }],
+      usage: "matter({ action:\"event_append\", type, source, priority, matterId?, eventId? })",
+      help: {
+        summary: "为事项记录一个事件；用于调度和恢复，不代表事件已经处理。",
+        params: "type: string（必填）；source: string（必填）；priority: string（必填，user/urgent/acceptance/worker/routine）；matterId?: string；eventId?: string",
+        returns: "JSON 事件对象",
+      },
+      encode: "json",
+      run: (args) => host.appendMatterEvent(botId, {
+        type: args.type, source: args.source, priority: args.priority,
         ...(args.matterId ? { matterId: args.matterId } : {}), ...(args.eventId ? { id: args.eventId } : {}),
-      })),
-    }),
-    defineTool({
-      name: "matter_event_handle",
-      description: "更新事项事件的处理状态。",
-      parameters: obj({ eventId: str(), status: str() }),
-      execute: async (args) => run(() => host.updateMatterEvent(botId, args.eventId, enumValue(args.status, MATTER_HANDLED_STATUSES, "事件处理状态"))),
-    }),
-    defineTool({
-      name: "matter_deliverable_add",
-      description: "记录 Worker 产物和 Worker 自检；这不会自动通过 Bot 验收或交付。",
-      parameters: obj({ matterId: str(), path: str(), summary: str(), workerCheck: opt(str()) }),
-      execute: async (args) => run(() => host.addDeliverable(botId, args.matterId, {
+      }),
+    },
+    event_handle: {
+      allowed: ["eventId", "status"],
+      required: ["eventId", "status"],
+      enums: [{ key: "status", label: "事件处理状态", values: MATTER_HANDLED_STATUSES }],
+      usage: "matter({ action:\"event_handle\", eventId, status })",
+      help: {
+        summary: "更新事项事件的处理状态。",
+        params: "eventId: string（必填）；status: string（必填，pending/processing/handled）",
+        returns: "JSON 事件对象",
+      },
+      encode: "json",
+      run: (args) => host.updateMatterEvent(botId, args.eventId, args.status),
+    },
+    deliverable_add: {
+      allowed: ["matterId", "path", "summary", "workerCheck"],
+      required: ["matterId", "path", "summary"],
+      usage: "matter({ action:\"deliverable_add\", matterId, path, summary, workerCheck? })",
+      help: {
+        summary: "记录 Worker 产物和 Worker 自检；这不会自动通过 Bot 验收或交付。",
+        params: "matterId: string（必填）；path: string（必填）；summary: string（必填）；workerCheck?: string",
+        returns: "JSON 交付物对象",
+      },
+      encode: "json",
+      run: (args) => host.addDeliverable(botId, args.matterId, {
         path: args.path, summary: args.summary, ...(args.workerCheck !== undefined ? { workerCheck: args.workerCheck } : {}),
-      })),
-    }),
-    defineTool({
-      name: "matter_deliverable_update",
-      description: "独立更新交付物的摘要、自检、Bot 验收状态或用户交付状态。validationStatus 合法值：pending（待验收）/ passed（已验收）/ rejected（验收未通过）/ stale（目标已变更，旧版本结果过期）；deliveryStatus 合法值：pending（未交付）/ delivered（已交付用户）。",
-      parameters: obj({ deliverableId: str(), path: opt(str()), summary: opt(str()), workerCheck: opt(str()), validationStatus: opt(str()), deliveryStatus: opt(str()) }),
-      execute: async (args) => run(() => host.updateDeliverable(botId, args.deliverableId, {
+      }),
+    },
+    deliverable_update: {
+      allowed: ["deliverableId", "path", "summary", "workerCheck", "validationStatus", "deliveryStatus"],
+      required: ["deliverableId"],
+      enums: [
+        { key: "validationStatus", label: "验收状态", values: VALIDATION_STATUSES },
+        { key: "deliveryStatus", label: "交付状态", values: DELIVERY_STATUSES },
+      ],
+      usage: "matter({ action:\"deliverable_update\", deliverableId, path?, summary?, workerCheck?, validationStatus?, deliveryStatus? })",
+      help: {
+        summary: "独立更新交付物的摘要、自检、Bot 验收状态或用户交付状态。",
+        params:
+          "deliverableId: string（必填）；path?/summary?/workerCheck?: string；validationStatus?: pending|passed|rejected|stale；deliveryStatus?: pending|delivered",
+        returns: "JSON 交付物对象",
+      },
+      encode: "json",
+      run: (args) => host.updateDeliverable(botId, args.deliverableId, {
         ...(args.path !== undefined ? { path: args.path } : {}), ...(args.summary !== undefined ? { summary: args.summary } : {}),
         ...(args.workerCheck !== undefined ? { workerCheck: args.workerCheck } : {}),
-        ...(args.validationStatus !== undefined ? { validationStatus: enumValue(args.validationStatus, VALIDATION_STATUSES, "验收状态") } : {}),
-        ...(args.deliveryStatus !== undefined ? { deliveryStatus: enumValue(args.deliveryStatus, DELIVERY_STATUSES, "交付状态") } : {}),
-      })),
+        ...(args.validationStatus !== undefined ? { validationStatus: args.validationStatus } : {}),
+        ...(args.deliveryStatus !== undefined ? { deliveryStatus: args.deliveryStatus } : {}),
+      }),
+    },
+  };
+  const intro = "只建用户明确交办的事项；修改 goal 会产生新的目标版本；status 枚举见 update。";
+  return defineTool({
+    name: "matter",
+    description:
+      "事项工具（子命令）：action 必填，取 list / create / update / event_append / event_handle / deliverable_add / deliverable_update / help。常用：list 查未结事项（可传 includeClosed、eventLimit）；create 需 title、goal；update 需 matterId（仅交付/取消或被取代时改 delivered/cancelled）。完整参数、枚举与返回用 action:\"help\" 查看；参数错误会附用法。",
+    parameters: obj({
+      action: opt(str({ description: "子命令：list / create / update / event_append / event_handle / deliverable_add / deliverable_update / help（必填）" })),
+      includeClosed: opt(bool()),
+      eventLimit: opt(num()),
+      matterId: opt(str()),
+      title: opt(str()),
+      goal: opt(str()),
+      status: opt(str()),
+      pendingDecision: opt(str()),
+      type: opt(str()),
+      source: opt(str()),
+      priority: opt(str()),
+      eventId: opt(str()),
+      deliverableId: opt(str()),
+      path: opt(str()),
+      summary: opt(str()),
+      workerCheck: opt(str()),
+      validationStatus: opt(str()),
+      deliveryStatus: opt(str()),
     }),
-  ];
+    execute: async (args) => runActionTool("matter", actions, intro, args as ActionArgs),
+  });
+}
+
+function routineTool(host: CoreHost, botId: string): ToolRegistration {
+  const actions: Record<string, ActionSpec> = {
+    list: {
+      allowed: [],
+      usage: "routine({ action:\"list\" })",
+      help: {
+        summary: "列出当前 Bot 的 Routine 与上次、下次运行时间。",
+        params: "无",
+        returns: "JSON Routine 视图数组（含 id、name、schedule、prompt、enabled、lastRun、nextRun）",
+      },
+      encode: "json",
+      run: () => host.listRoutineViews(botId),
+    },
+    create: {
+      allowed: ["name", "schedule", "prompt", "enabled"],
+      nonEmpty: ["name", "schedule", "prompt"],
+      usage: "routine({ action:\"create\", name, schedule, prompt, enabled? })",
+      help: {
+        summary: "创建一个 Routine；到点向 Bot 主会话提交 prompt 文本。",
+        params: "name: string（必填）；schedule: string（必填）；prompt: string（必填）；enabled?: boolean（默认 true）",
+        returns: "文本「已创建 Routine <id>」",
+      },
+      encode: "text",
+      run: async (args) => {
+        const item = await host.createRoutine(botId, { name: args.name, schedule: args.schedule, prompt: args.prompt, enabled: args.enabled });
+        return `已创建 Routine ${item.id}`;
+      },
+    },
+    update: {
+      allowed: ["id", "name", "schedule", "prompt", "enabled"],
+      nonEmpty: ["id"],
+      usage: "routine({ action:\"update\", id, name?, schedule?, prompt?, enabled? })",
+      help: {
+        summary: "修改 Routine 的名称、定时表达式、prompt 或启用状态。",
+        params: "id: string（必填）；name?: string；schedule?: string；prompt?: string；enabled?: boolean",
+        returns: "文本「已更新 Routine <id>」",
+      },
+      encode: "text",
+      run: async (args) => {
+        const item = await host.updateRoutine(botId, args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt, enabled: args.enabled });
+        return `已更新 Routine ${item.id}`;
+      },
+    },
+    toggle: {
+      allowed: ["id", "enabled"],
+      nonEmpty: ["id"],
+      usage: "routine({ action:\"toggle\", id, enabled })",
+      help: {
+        summary: "启停 Routine；请显式传 enabled 布尔值（省略时不改启用状态，不是反转）。",
+        params: "id: string（必填）；enabled: boolean（建议显式传 true 启用 / false 停用；省略时不改启用状态）",
+        returns: "文本「已更新 Routine <id>」",
+      },
+      encode: "text",
+      run: async (args) => {
+        const item = await host.updateRoutine(botId, args.id, { enabled: args.enabled });
+        return `已更新 Routine ${item.id}`;
+      },
+    },
+    delete: {
+      allowed: ["id"],
+      nonEmpty: ["id"],
+      usage: "routine({ action:\"delete\", id })",
+      help: {
+        summary: "删除 Routine。",
+        params: "id: string（必填）",
+        returns: "文本「已删除 Routine <id>」",
+      },
+      encode: "text",
+      run: async (args) => {
+        await host.deleteRoutine(botId, args.id);
+        return `已删除 Routine ${args.id}`;
+      },
+    },
+    run_now: {
+      allowed: ["id"],
+      nonEmpty: ["id"],
+      usage: "routine({ action:\"run_now\", id })",
+      help: {
+        summary: "立即触发一次 Routine（不改变下次定时时间）。",
+        params: "id: string（必填）",
+        returns: "文本「已触发 Routine <id>」；仅表示已提交给 Bot 主会话立即执行，不代表执行完成",
+      },
+      encode: "text",
+      run: async (args) => {
+        await host.runRoutineNow(botId, args.id);
+        return `已触发 Routine ${args.id}`;
+      },
+    },
+  };
+  const intro =
+    "schedule 写法：每天 HH:MM、每周X HH:MM、每小时、每 N 分钟、每 N 小时、每 N 天 HH:MM、N 分钟后、YYYY-MM-DD HH:MM（一次性，必须是将来的时间）。" +
+    "prompt 为到期时提交给 Bot 的消息：建议 200 字以内，只写目标、必要约束与什么情况下通知用户；已有 Skill 直接引用，不重复其中的步骤、参数与业务规则。";
+  return defineTool({
+    name: "routine",
+    description:
+      "Routine 工具（子命令）：action 必填，取 list / create / update / toggle / delete / run_now / help。list 查 Routine 与上次/下次运行时间；create 需 name、schedule、prompt；update/toggle/delete/run_now 需 id（toggle 建议显式传 enabled 布尔值）。schedule 写法与 prompt 写法（建议 200 字以内，已有 Skill 直接引用）见 action:\"help\"。完整参数与返回用 action:\"help\" 查看；参数错误会附用法。",
+    parameters: obj({
+      action: opt(str({ description: "子命令：list / create / update / toggle / delete / run_now / help（必填）" })),
+      id: opt(str()),
+      name: opt(str()),
+      schedule: opt(str()),
+      prompt: opt(str()),
+      enabled: opt(bool()),
+    }),
+    execute: async (args) => runActionTool("routine", actions, intro, args as ActionArgs),
+  });
 }
 
 function workerTools(host: CoreHost, botId: string): ToolRegistration[] {
@@ -600,7 +873,7 @@ function compactContextTool(host: CoreHost, botId: string): ToolRegistration {
   return defineTool({
     name: "compact_context",
     description:
-      "申请压缩当前 Bot 主会话的上下文：保留聊天记录与近期原文，较早细节由摘要代替，不中断正在执行的 Worker。在你判断值得压时才用：阶段收尾交接、切换主题、历史已经很长、或用户明确要求。先保存业务进度（matter_*）再申请。本工具只申请，摘要可能在当前轮结束后的安全边界才生效，不会立刻完成；同一轮不要等待它。",
+      "申请压缩当前 Bot 主会话的上下文：保留聊天记录与近期原文，较早细节由摘要代替，不中断正在执行的 Worker。在你判断值得压时才用：阶段收尾交接、切换主题、历史已经很长、或用户明确要求。先保存业务进度（matter）再申请。本工具只申请，摘要可能在当前轮结束后的安全边界才生效，不会立刻完成；同一轮不要等待它。",
     parameters: obj({ reason: str() }),
     execute: async (args, api) => {
       try {
@@ -633,8 +906,9 @@ export function createBotExtension(host: CoreHost, botId: string): Extension {
     notifyUserTool(host, botId),
     sendToBotTool(host, botId),
     botDirectoryTool(host, botId),
-    ...matterTools(host, botId),
-    ...memoryTools(host, botId),
+    matterTool(host, botId),
+    memoryTool(host, botId),
+    routineTool(host, botId),
     historySearchTool(host, botId),
     ...workerTools(host, botId),
     compactContextTool(host, botId),

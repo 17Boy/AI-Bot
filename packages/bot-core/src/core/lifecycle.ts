@@ -150,10 +150,12 @@ export function createLifecycle(core: Core) {
       const handle: BotHandle = { id: botId, dir, runtime };
       core.handles.set(botId, handle);
       try {
-        handle.resumeResult = await runtime.resume();
+        // 恢复执行（harness.resume）前先写入当前主会话的扩展/工具白名单与压缩设置：
+        // 否则排队输入或中断恢复任务会在旧白名单（已删除的旧工具名、尚无新工具名）下发起首个模型请求。
         await runtime.configureRoot({ modelRef: bot.modelRef, thinking: bot.thinking });
         await runtime.configureCompaction(compactionOf(bot));
         runtime.configureQuestionTimeout(questionTimeoutOf(bot).minutes);
+        handle.resumeResult = await runtime.resume();
         try {
           const page = await runtime.listMessages({ limit: 30 });
           const last = [...page.items]

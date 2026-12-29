@@ -1,5 +1,5 @@
 /**
- * Worker 会话扩展：执行任务、修改 Bot 的定义与配置、管理 Routine 与 Bot 间消息、向 Bot 提问。
+ * Worker 会话扩展：执行任务、修改 Bot 的定义与配置、Bot 间消息、向 Bot 提问。
  * Bot 不做这些事，只有 Worker 有执行面，因此这些能力都在这里。
  * 新增、改名或删除这里的工具时，同步更新 prompts.ts 里 BOT_BASE_PROMPT 的「Worker 能做什么」清单。
  */
@@ -314,32 +314,6 @@ function sessionTools(host: CoreHost, botId: string): ToolRegistration[] {
   ];
 }
 
-function routineManage(host: CoreHost, botId: string): ToolRegistration {
-  return defineTool({
-    name: "routine_manage",
-    description:
-      "创建、修改、启停、删除或立即运行 Routine。create 需要 name、schedule、prompt。schedule 写法：每天 HH:MM、每周X HH:MM、每小时、每 N 分钟、每 N 小时、每 N 天 HH:MM、N 分钟后、YYYY-MM-DD HH:MM（一次性）。prompt 为到期时提交给 Bot 的消息：建议 200 字以内，只写目标、必要约束与什么情况下通知用户；已有 Skill 直接引用，不重复其中的步骤、参数与业务规则。",
-    parameters: obj({ action: oneOf(["create", "update", "toggle", "delete", "run_now"] as const), id: opt(str()), name: opt(str()), schedule: opt(str()), prompt: opt(str()), enabled: opt(bool()) }),
-    execute: async (args) => {
-      try {
-        if (args.action === "create") {
-          if (!args.name || !args.schedule || !args.prompt) throw badRequest("create 需要 name、schedule、prompt");
-          const item = await host.createRoutine(botId, { name: args.name, schedule: args.schedule, prompt: args.prompt, enabled: args.enabled });
-          return ok(`已创建 Routine ${item.id}`);
-        }
-        if (!args.id) throw badRequest(`${args.action} 需要 id`);
-        if (args.action === "update" || args.action === "toggle") {
-          const item = await host.updateRoutine(botId, args.id, args.action === "toggle" ? { enabled: args.enabled } : { name: args.name, schedule: args.schedule, prompt: args.prompt, enabled: args.enabled });
-          return ok(`已更新 Routine ${item.id}`);
-        }
-        if (args.action === "delete") { await host.deleteRoutine(botId, args.id); return ok(`已删除 Routine ${args.id}`); }
-        await host.runRoutineNow(botId, args.id);
-        return ok(`已触发 Routine ${args.id}`);
-      } catch (error) { return fail(error); }
-    },
-  });
-}
-
 function botReload(host: CoreHost): ToolRegistration {
   return defineTool({
     name: "bot_reload",
@@ -350,7 +324,7 @@ function botReload(host: CoreHost): ToolRegistration {
   } });
 }
 
-/** Worker 会话扩展：Bot 定义与配置写入、Routine、Bot 间通信与向 Bot 提问 */
+/** Worker 会话扩展：Bot 定义与配置写入、Bot 间通信与向 Bot 提问 */
 export function createWorkerExtension(host: CoreHost, botId: string): Extension {
   return defineExtension({
     name: WORKER_EXTENSION_NAME,
@@ -372,10 +346,6 @@ export function createWorkerExtension(host: CoreHost, botId: string): Extension 
     tools: [
       listTool(host, botId),
       ...sessionTools(host, botId),
-      defineTool({ name: "routine_list", description: "列出 Routine 与上次、下次运行时间。", parameters: obj({}), execute: async () => {
-        try { return ok(JSON.stringify(host.listRoutineViews(botId))); } catch (error) { return fail(error); }
-      } }),
-      routineManage(host, botId),
       ...configTools(host, botId),
       botReload(host),
       ...botToBotTools(host, botId),
