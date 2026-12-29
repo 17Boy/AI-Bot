@@ -769,6 +769,8 @@ export interface HealthResponse {
   version: string;
   hostname: string;
   serverId: string;
+  /** 后端所在系统的 `process.platform`（旧后端不返回） */
+  platform?: string;
   time: string;
   /** 后端支持的可选能力标识（旧后端不返回）；前端据此拦截当前服务器不支持的请求字段 */
   features?: string[];

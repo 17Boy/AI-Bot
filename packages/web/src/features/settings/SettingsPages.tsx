@@ -8,6 +8,8 @@ import { fetchAuthStatus, logoutCurrentSession } from "../auth/gateState";
 import { Icon, type IconName } from "../../components/Icon";
 import { desktopHandlesDownloads } from "../../lib/downloadPrefs";
 import { BUILD_VERSION, resolveAppVersion } from "../../lib/appVersion";
+import { getServerHealth } from "../../api/client";
+import { currentServer, serverRef } from "../../store/helpers";
 import {
   desktopHandlesWindowPrefs,
   loginItemSupported,
@@ -565,6 +567,24 @@ export function KeysPage() {
   );
 }
 
+/** 后端宿主系统名：只按后端 `process.platform` 归一，不读访问端浏览器信息 */
+function hostPlatformText(platform: string | undefined): string {
+  switch (platform) {
+    case "win32":
+      return "Windows";
+    case "darwin":
+      return "macOS";
+    case "linux":
+      return "Linux";
+    case "android":
+      return "Android";
+    case "freebsd":
+      return "FreeBSD";
+    default:
+      return platform || "未知";
+  }
+}
+
 function clientPlatform(): string {
   const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } })
     .userAgentData;
@@ -581,10 +601,24 @@ function clientPlatform(): string {
 
 export function AboutPage() {
   const [version, setVersion] = useState(BUILD_VERSION);
+  const [platform, setPlatform] = useState<string>("");
   useEffect(() => {
     let active = true;
     void resolveAppVersion().then((resolved) => {
       if (active) setVersion(resolved);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const server = currentServer(useAppStore.getState());
+    if (!server) return;
+    void getServerHealth(serverRef(server)).then((health) => {
+      if (active) setPlatform(hostPlatformText(health.platform));
+    }).catch(() => {
+      if (active) setPlatform(hostPlatformText(undefined));
     });
     return () => {
       active = false;
@@ -598,7 +632,7 @@ export function AboutPage() {
       </div>
       <SettingGroup>
         <SettingRow label="版本">{version}</SettingRow>
-        <SettingRow label="运行环境">{clientPlatform()}</SettingRow>
+        <SettingRow label="运行环境">{platform || "…"}</SettingRow>
         <SettingRow label="GitHub">
           <a
             className="aboutLink"

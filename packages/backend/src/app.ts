@@ -218,6 +218,7 @@ export async function createApp(service: SbotService, options: BackendOptions = 
       version: VERSION,
       hostname: selfHostname,
       serverId: selfId,
+      platform: process.platform,
       time: new Date().toISOString(),
       features: ["messageNotes", "multiQuote"],
     };
