@@ -90,16 +90,6 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.accessDanger {
-  padding-bottom: 2px;
-}
-.accessNote {
-  margin: 0;
-  padding: 0 14px 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted, #9aa0a6);
-}
 .accessMachine {
   display: flex;
   flex-direction: column;

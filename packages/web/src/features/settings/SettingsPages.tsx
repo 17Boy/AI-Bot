@@ -1047,12 +1047,9 @@ export function AccessPage() {
           </form>
         ) : null}
         {canManage && hasPassword ? (
-          <div className="accessDanger">
-            <SettingRow label="清除访问密码">
-              <button className="secondary" type="button" disabled={busy} onClick={() => setClearOpen(true)}>清除</button>
-            </SettingRow>
-            <p className="accessNote">清除后免密码访问，所有设备登录立即失效。</p>
-          </div>
+          <SettingRow label="清除访问密码">
+            <button className="secondary" type="button" disabled={busy} onClick={() => setClearOpen(true)}>清除</button>
+          </SettingRow>
         ) : null}
         {status.canLogout ? (
           <SettingRow label="本设备登录">
