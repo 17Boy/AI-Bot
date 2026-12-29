@@ -912,7 +912,7 @@ export class Runtime implements BotRuntime {
   // Bot 主会话：输入与消息条目
   // ------------------------------------------------------------------
 
-  async admitUserMessage(input: Pick<BotInputDraft, "text" | "attachments" | "quote" | "docQuote" | "messageNotes" | "from" | "wake" | "requestId">): Promise<{ messageId: string }> {
+  async admitUserMessage(input: Pick<BotInputDraft, "text" | "attachments" | "quote" | "quotes" | "docQuote" | "messageNotes" | "from" | "wake" | "requestId">): Promise<{ messageId: string }> {
     const root = this.requireRoot();
     const messageId = messageIdFor(input.requestId);
     // 入队预投影、并发重试和队列回放可能同时到达；查重和写入须在同一事务内。
@@ -930,6 +930,7 @@ export class Runtime implements BotRuntime {
         ...(input.from ? { from: input.from } : {}),
         ...(input.wake ? { wake: input.wake } : {}),
         ...(input.quote ? { quote: input.quote as unknown as JsonValue } : {}),
+        ...(input.quotes ? { quotes: input.quotes as unknown as JsonValue } : {}),
         ...(input.docQuote ? { docQuote: input.docQuote as unknown as JsonValue } : {}),
         ...(input.messageNotes ? { messageNotes: input.messageNotes as unknown as JsonValue } : {}),
         ...((input.attachments ?? []).length ? { attachments: input.attachments as unknown as JsonValue } : {}),
@@ -947,8 +948,8 @@ export class Runtime implements BotRuntime {
     const label = internalLabelOf(input);
     // 内部输入的来源标记已含时间；普通用户消息与可见唤醒的时间行附在本次新输入的模型内容开头，不进 system。
     const content = label
-      ? buildUserContent(withInternalEventMarker(label, rawText), attachments, input.quote, input.docQuote, input.messageNotes)
-      : withInputTime(buildUserContent(rawText, attachments, input.quote, input.docQuote, input.messageNotes), input.from === "wake" ? "唤醒时间" : "消息时间");
+      ? buildUserContent(withInternalEventMarker(label, rawText), attachments, input.quote, input.docQuote, input.messageNotes, input.quotes)
+      : withInputTime(buildUserContent(rawText, attachments, input.quote, input.docQuote, input.messageNotes, input.quotes), input.from === "wake" ? "唤醒时间" : "消息时间");
     const kind = input.visible ? UserMessageEntry.kind : InternalInputEntry.kind;
     const messageId = input.visible ? messageIdFor(input.requestId) : undefined;
     const time = Date.now();
@@ -961,6 +962,7 @@ export class Runtime implements BotRuntime {
           ...(input.wake ? { wake: input.wake } : {}),
           ...(input.peer ? { peer: input.peer as unknown as JsonValue } : {}),
           ...(input.quote ? { quote: input.quote as unknown as JsonValue } : {}),
+          ...(input.quotes ? { quotes: input.quotes as unknown as JsonValue } : {}),
           ...(input.docQuote ? { docQuote: input.docQuote as unknown as JsonValue } : {}),
           ...(input.messageNotes ? { messageNotes: input.messageNotes as unknown as JsonValue } : {}),
           ...(attachments.length ? { attachments: attachments as unknown as JsonValue } : {}),
@@ -1332,7 +1334,17 @@ export class Runtime implements BotRuntime {
     const q = input.query.trim().toLowerCase();
     if (!q) return all.slice(-limit);
     const hits = all.filter((m) => {
-      const haystack = [m.text, m.document?.markdown ?? "", ...(m.attachments ?? []).map((a) => a.name)].filter(Boolean).join(" ");
+      const quotes = m.quotes?.length ? m.quotes : m.quote ? [m.quote] : [];
+      const quoteParts = quotes.flatMap((quote) => [
+        quote.text,
+        ...(quote.attachments ?? []).map((a) => a.name),
+      ]);
+      const haystack = [
+        m.text,
+        m.document?.markdown ?? "",
+        ...(m.attachments ?? []).map((a) => a.name),
+        ...quoteParts,
+      ].filter(Boolean).join(" ");
       return haystack.toLowerCase().includes(q);
     });
     return hits.slice(-limit);
@@ -2173,14 +2185,15 @@ export function buildUserContent(
   quote?: MessageQuote,
   docQuote?: DocQuote,
   messageNotes?: MessageNoteItem[],
+  quotes?: MessageQuote[],
 ): unknown {
+  // 读取口径：非空 quotes 优先，否则把旧单条 quote 包装成一项；单条文案与旧行为逐字一致
+  const quoteList = quotes?.length ? quotes : quote ? [quote] : [];
   const quoteText = messageNotes?.length
-    ? messageNotesTextFor(messageNotes, quote, text)
+    ? messageNotesTextFor(messageNotes, quoteList, text)
     : docQuote
       ? docQuoteTextFor(docQuote, text)
-      : quote
-        ? quoteTextFor(quote, text)
-        : text;
+      : quotesModelText(quoteList, text);
   if (!attachments || attachments.length === 0) return quoteText;
   const blocks: Array<Record<string, unknown>> = [];
   const refs: string[] = [];
@@ -2215,18 +2228,47 @@ function internalLabelOf(input: BotInputDraft): string | undefined {
   return undefined;
 }
 
-/** 引用回复的模型可见文本：标明作者，原文逐行加 `> `，附件给出名称与路径；引用自己的话时第二人称。 */
-function quoteTextFor(quote: MessageQuote, text: string): string {
-  const lines = [
+/** 引用作者在模型文本里的称谓：引用用户的话用第三人称，引用 Bot 自己的话用第二人称 */
+function quoteAuthorLabel(role: MessageQuote["role"]): string {
+  return role === "user" ? "用户" : "你（你自己之前说过的话）";
+}
+
+/** 单条引用的内容行：原文逐行加 `> `，附件给出名称、类型与路径（目录只给路径） */
+function quoteBodyLines(quote: MessageQuote): string[] {
+  return [
     ...(quote.text ? quote.text.split("\n").map((line) => `> ${line}`) : []),
     ...(quote.attachments ?? []).map((att) =>
       att.kind === "dir"
         ? `[目录] ${att.name} 路径：${att.path}（仅引用路径，未复制）`
         : `[附件] ${att.name}（${att.kind || "未知类型"}）路径：${att.path}`,
     ),
-  ].join("\n");
-  const head = `用户引用了以下消息\n作者：${quote.role === "user" ? "用户" : "你（你自己之前说过的话）"}\n${lines}\n用户回复：\n${text}`;
-  return head;
+  ];
+}
+
+/** 引用回复的模型可见文本：标明作者，原文逐行加 `> `，附件给出名称与路径；引用自己的话时第二人称。 */
+function quoteTextFor(quote: MessageQuote, text: string): string {
+  const lines = quoteBodyLines(quote).join("\n");
+  return `用户引用了以下消息\n作者：${quoteAuthorLabel(quote.role)}\n${lines}\n用户回复：\n${text}`;
+}
+
+/** 引用段（0/1/多条）：单条沿用旧文案，多条按提交顺序编号；返回的行已带段前标题 */
+function quoteSectionLines(quotes: MessageQuote[]): string[] {
+  if (quotes.length === 0) return [];
+  if (quotes.length === 1) {
+    return ["用户引用了以下消息", `作者：${quoteAuthorLabel(quotes[0].role)}`, ...quoteBodyLines(quotes[0])];
+  }
+  const lines = [`用户引用了以下消息（共 ${quotes.length} 条）`];
+  quotes.forEach((quote, index) => {
+    lines.push(`引用 ${index + 1}（作者：${quoteAuthorLabel(quote.role)}）`, ...quoteBodyLines(quote));
+  });
+  return lines;
+}
+
+/** 模型可见引用文本：0 条返回正文；单条沿用旧文案；多条按序编号且“用户回复”只出现一次 */
+function quotesModelText(quotes: MessageQuote[], text: string): string {
+  if (quotes.length === 0) return text;
+  if (quotes.length === 1) return quoteTextFor(quotes[0], text);
+  return `${quoteSectionLines(quotes).join("\n")}\n用户回复：\n${text}`;
 }
 
 /**
@@ -2252,18 +2294,11 @@ function docQuoteTextFor(docQuote: DocQuote, text: string): string {
  * 普通消息批注的模型可见文本：标明每条原文来自谁（用户或 Bot 自己），原文逐行加 `> ` 与用户意见。
  * 若同时带常规引用回复，引用段放在批注段之前；用户整体回复只在最后拼一次，不重复。
  */
-function messageNotesTextFor(notes: MessageNoteItem[], quote: MessageQuote | undefined, text: string): string {
+function messageNotesTextFor(notes: MessageNoteItem[], quotes: MessageQuote[], text: string): string {
   const lines: string[] = [];
-  if (quote) {
-    lines.push("用户引用了以下消息", `作者：${quote.role === "user" ? "用户" : "你（你自己之前说过的话）"}`);
-    if (quote.text) lines.push(...quote.text.split("\n").map((line) => `> ${line}`));
-    for (const att of quote.attachments ?? []) {
-      lines.push(
-        att.kind === "dir"
-          ? `[目录] ${att.name} 路径：${att.path}（仅引用路径，未复制）`
-          : `[附件] ${att.name}（${att.kind || "未知类型"}）路径：${att.path}`,
-      );
-    }
+  const quoteLines = quoteSectionLines(quotes);
+  if (quoteLines.length) {
+    lines.push(...quoteLines);
     lines.push("");
   }
   lines.push("用户批注了以下对话消息");

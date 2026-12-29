@@ -1,5 +1,6 @@
 import type { Attachment, AttachmentInput, DocQuote, MessageNoteItem, MessageQuote, MessageView } from "@sbot/protocol";
-import type { Bot, DraftDir, Server } from "../types";
+import { MULTI_QUOTE_MAX_ITEMS, mergeQuoteSelections, quoteSelectionKey } from "@sbot/protocol";
+import type { Bot, DraftDir, DraftQuote, Server } from "../types";
 import type { StoreGet, StoreSet } from "./types";
 import {
   currentBot,
@@ -209,36 +210,40 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     if (droppedNow !== droppedBefore) void mergeLatest(serverId, botId);
   };
 
-  const clearDraft = (serverId: string, botId: string, uploading: boolean) =>
+  /** 发送成功后清空输入草稿内容；发送期间草稿一直保留，失败时无需按空字段拼回 */
+  const clearDraftContent = (serverId: string, botId: string) =>
     set((s) => {
       const b = findBot(s, serverId, botId);
       if (!b) return;
       b.draft = "";
       b.draftFiles = [];
       b.draftDirs = [];
-      b.draftQuote = undefined;
-      b.sending = true;
-      b.uploading = uploading;
+      b.draftQuotes = undefined;
     });
 
-  const restoreDraft = (
-    serverId: string,
-    botId: string,
-    snapshot: {
-      text: string;
-      files: NonNullable<Bot["draftFiles"]>;
-      dirs: NonNullable<Bot["draftDirs"]>;
-      quote: MessageQuote | null;
-    },
-  ) =>
-    set((s) => {
-      const b = findBot(s, serverId, botId);
-      if (!b) return;
-      if (!b.draft) b.draft = snapshot.text;
-      if (!b.draftFiles?.length && snapshot.files.length) b.draftFiles = snapshot.files;
-      if (!b.draftDirs?.length && snapshot.dirs.length) b.draftDirs = snapshot.dirs;
-      if (!b.draftQuote && snapshot.quote) b.draftQuote = snapshot.quote;
-    });
+  /** 目标服务器是否声明某项能力：未知或请求失败按不支持处理，由调用方保留草稿并提示 */
+  const serverSupportsFeature = async (server: Server, feature: string): Promise<boolean> => {
+    try {
+      const health = await api.getServerHealth(serverRef(server));
+      return Array.isArray(health.features) && health.features.includes(feature);
+    } catch {
+      return false;
+    }
+  };
+
+  /** 草稿引用转发送选择：attachmentPath 缺省为整条，不从正文或附件数量反推 */
+  const selectionOf = (quote: DraftQuote): { messageId: string; attachmentPath?: string } => ({
+    messageId: quote.id,
+    ...(quote.attachmentPath !== undefined ? { attachmentPath: quote.attachmentPath } : {}),
+  });
+
+  /** 去掉草稿专属字段，按服务端快照形状回显 */
+  const snapshotOf = (quote: DraftQuote): MessageQuote => ({
+    id: quote.id,
+    role: quote.role,
+    text: quote.text,
+    ...(quote.attachments?.length ? { attachments: quote.attachments } : {}),
+  });
 
   /**
    * 发送前先回到最新窗口：历史窗口（hasNewer）重拉最新一页，首屏尚未加载完成时等这一次加载。
@@ -264,9 +269,22 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     const text = (bot.draft || "").trim();
     const files = bot.draftFiles || [];
     const dirs = bot.draftDirs || [];
-    const quote = bot.draftQuote ?? null;
+    const quotes = bot.draftQuotes ?? [];
+    // 只引用不发送：仍要求正文、当前附件或批注至少一项
     if (!text && !files.length && !dirs.length) return;
-    clearDraft(serverId, botId, files.length > 0);
+    const multi = quotes.length > 1;
+    // 多条引用在清草稿与上传前检查目标服能力；未知或不支持则原样保留并提示
+    if (multi && !(await serverSupportsFeature(server, "multiQuote"))) {
+      get().showToast("当前服务器版本不支持多条引用");
+      return;
+    }
+    const requestId = uid();
+    set((s) => {
+      const b = findBot(s, serverId, botId);
+      if (!b) return;
+      b.sending = true;
+      b.uploading = files.length > 0;
+    });
     // 切窗在发送的同时就开始，不让上传/请求把用户的可视结果一再推后
     const returning = returnToLatestWindow(serverId, botId);
     try {
@@ -277,22 +295,28 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
         dirs,
         get().settings.copyFiles,
       );
-      const response = await api.sendMessage(serverRef(server), botId, {
+      const base = {
         text,
         attachments: inputs.length ? inputs : undefined,
-        ...(quote ? { quoteMessageId: quote.id } : {}),
-        ...(quote && !quote.text && quote.attachments?.length === 1
-          ? { quoteAttachmentPath: quote.attachments[0].path }
-          : {}),
-        requestId: uid(),
-      });
+        requestId,
+      };
+      const response = multi
+        ? await api.sendMultiQuoteMessage(serverRef(server), botId, {
+            ...base,
+            quotes: quotes.map(selectionOf),
+          })
+        : await api.sendMessage(serverRef(server), botId, {
+            ...base,
+            ...(quotes.length ? { quoteMessageId: quotes[0].id } : {}),
+            ...(quotes[0]?.attachmentPath !== undefined ? { quoteAttachmentPath: quotes[0].attachmentPath } : {}),
+          });
       const message: MessageView = {
         id: response.messageId,
         time: new Date().toISOString(),
         role: "user",
         kind: "message",
         text,
-        ...(quote ? { quote } : {}),
+        ...(quotes.length > 1 ? { quotes: quotes.map(snapshotOf) } : quotes.length ? { quote: snapshotOf(quotes[0]) } : {}),
         attachments: optimistic.length ? optimistic : undefined,
       };
       // 窗口已经回到最新后再插入本人消息：历史窗口里插不进去，会让人以为消息没发出去
@@ -309,8 +333,9 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       } else {
         void mergeLatest(serverId, botId);
       }
+      clearDraftContent(serverId, botId);
     } catch (error) {
-      restoreDraft(serverId, botId, { text, files, dirs, quote });
+      // 发送失败保留整份草稿（含引用与附件），不按空字段拼回；结果不明也不自动重发
       fail(error);
     } finally {
       set((s) => {
@@ -361,7 +386,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
   /**
    * 普通消息批注合并发送：批注（可跨多条消息）+ 可选整体回复 + 可选附件合成一条消息。
    * `notes` 为空表示只发整体回复（不带 messageNotes 的普通消息）。
-   * 独立于主输入框草稿（不清 bot.draft / draftQuote / draftFiles），发送成功后本地先插入这条消息。
+   * 独立于主输入框草稿（不清 bot.draft / draftQuotes / draftFiles），发送成功后本地先插入这条消息。
    */
   const sendMessageNotes = async (
     botId: string,
@@ -425,10 +450,43 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
         if (located) located.bot.draft = draft;
       }),
 
-    setBotQuote: (botId: string, quote: MessageQuote | null) =>
+    addBotQuote: (botId: string, quote: DraftQuote) => {
+      const located = locateBot(get(), botId);
+      if (!located) return "duplicate";
+      const bot = located.bot;
+      if (bot.sending) return "locked";
+      const current = bot.draftQuotes ?? [];
+      const merged = mergeQuoteSelections(current.map(selectionOf), selectionOf(quote));
+      if (merged.outcome === "added") {
+        const existing = new Map(current.map((item) => [quoteSelectionKey(selectionOf(item)), item] as const));
+        const addedKey = quoteSelectionKey(selectionOf(quote));
+        const next = merged.selections.map((selection) => {
+          const key = quoteSelectionKey(selection);
+          const prior = existing.get(key);
+          return prior && key !== addedKey ? prior : { ...quote };
+        });
+        set((s) => {
+          const locatedNow = locateBot(s, botId);
+          if (locatedNow) locatedNow.bot.draftQuotes = next;
+        });
+      } else if (merged.outcome === "limit") {
+        get().showToast(`一次最多引用 ${MULTI_QUOTE_MAX_ITEMS} 条`);
+      }
+      return merged.outcome;
+    },
+
+    removeBotQuote: (botId: string, index: number) =>
       set((s) => {
         const located = locateBot(s, botId);
-        if (located) located.bot.draftQuote = quote ?? undefined;
+        if (!located || located.bot.sending) return;
+        located.bot.draftQuotes = (located.bot.draftQuotes ?? []).filter((_, i) => i !== index);
+      }),
+
+    clearBotQuotes: (botId: string) =>
+      set((s) => {
+        const located = locateBot(s, botId);
+        if (!located || located.bot.sending) return;
+        located.bot.draftQuotes = undefined;
       }),
 
     addBotFiles: (botId: string, files: File[]) =>

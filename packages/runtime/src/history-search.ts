@@ -3,7 +3,7 @@
  * 输出带命中片段、可选前后文、有限结果与续查提示的结构化结果。
  * 不读原始 entries、不访问存储、不调用模型；不做任何写入。
  */
-import type { MessageRole, MessageView } from "@sbot/protocol";
+import type { MessageQuote, MessageRole, MessageView } from "@sbot/protocol";
 import type {
   HistoryHit,
   HistorySearchInput,
@@ -45,15 +45,21 @@ function searchTerms(query: string | undefined): string[] {
   return (query ?? "").trim().toLowerCase().split(/\s+/).filter((term) => term.length > 0);
 }
 
+/** 消息的引用快照：非空 quotes 优先，否则把旧单条 quote 包装成一项 */
+function quotesOf(message: MessageView): MessageQuote[] {
+  if (message.quotes?.length) return message.quotes;
+  return message.quote ? [message.quote] : [];
+}
+
 /** 消息的可检索文本：正文 + 附件名 + 引用/批注/提问等可见字段（不含内部字段与 id/path） */
 function haystackOf(message: MessageView): string {
   const parts: string[] = [message.text ?? ""];
   if (message.document) parts.push(message.document.markdown ?? "");
   if (message.wake) parts.push(message.wake);
   for (const attachment of message.attachments ?? []) parts.push(attachment.name ?? "");
-  if (message.quote) {
-    parts.push(message.quote.text ?? "");
-    for (const attachment of message.quote.attachments ?? []) parts.push(attachment.name ?? "");
+  for (const quote of quotesOf(message)) {
+    parts.push(quote.text ?? "");
+    for (const attachment of quote.attachments ?? []) parts.push(attachment.name ?? "");
   }
   if (message.docQuote) {
     parts.push(message.docQuote.name ?? "");
@@ -73,8 +79,11 @@ function displayTextOf(message: MessageView): string {
   if (text.length > 0) return text;
   const parts: string[] = [];
   if (message.attachments?.length) parts.push(`[附件] ${message.attachments.map((item) => item.name).join("、")}`);
-  if (message.quote?.text) parts.push(`[引用] ${message.quote.text}`);
-  if (message.quote?.attachments?.length) parts.push(`[引用附件] ${message.quote.attachments.map((item) => item.name).join("、")}`);
+  const quotes = quotesOf(message);
+  const quoteTexts = quotes.filter((quote) => quote.text);
+  if (quoteTexts.length) parts.push(`[引用] ${quoteTexts.map((quote) => quote.text).join(" / ")}`);
+  const quoteAttachments = quotes.flatMap((quote) => quote.attachments ?? []);
+  if (quoteAttachments.length) parts.push(`[引用附件] ${quoteAttachments.map((item) => item.name).join("、")}`);
   if (message.docQuote) {
     parts.push(`[文档批注] ${message.docQuote.name || message.docQuote.path}`);
     for (const item of message.docQuote.items ?? []) parts.push([item.excerpt, item.comment].filter(Boolean).join("："));

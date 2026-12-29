@@ -21,7 +21,7 @@ export function ChatComposer({
     <>
       <div id="composer" className="chatOnly">
         <ComposerNotice bot={bot} />
-        <ComposerQuote bot={bot} quote={bot?.draftQuote} />
+        <ComposerQuote bot={bot} quotes={bot?.draftQuotes} />
         <AttachmentTray bot={bot} onOpen={actions.openAttachment} />
         <textarea
           rows={1}
@@ -31,12 +31,14 @@ export function ChatComposer({
           ref={actions.promptRef}
           placeholder={bot ? `给 ${bot.name} 发消息` : ""}
           value={actions.draft}
-          onChange={(e) => bot && setBotDraft(bot.id, e.target.value)}
+          readOnly={!!bot?.sending}
+          onChange={(e) => bot && !bot.sending && setBotDraft(bot.id, e.target.value)}
           onKeyDown={actions.onPromptKeyDown}
         />
         <ComposerToolbar
           canSend={actions.canSend}
           uploading={!!bot?.uploading}
+          locked={!!bot?.sending}
           onAttach={actions.pickFiles}
           onSend={actions.handleSend}
         />
@@ -48,7 +50,7 @@ export function ChatComposer({
         multiple
         ref={actions.fileInputRef}
         onChange={(e) => {
-          if (bot && e.target.files?.length)
+          if (bot && !bot.sending && e.target.files?.length)
             addBotFiles(bot.id, [...e.target.files]);
         }}
       />

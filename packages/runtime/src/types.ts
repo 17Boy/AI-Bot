@@ -172,8 +172,10 @@ export interface PowerActivity {
 export interface BotInputDraft {
   text: string;
   attachments?: Attachment[];
-  /** 引用回复：被引用消息的作者与内容，随输入一起进模型上下文并落库 */
+  /** 旧单条引用；多条引用只写 quotes */
   quote?: MessageQuote;
+  /** 多条引用快照（非空数组优先于 quote） */
+  quotes?: MessageQuote[];
   /** 文档批注：用户对某个文档的多条批注（与 quote 不同时出现） */
   docQuote?: DocQuote;
   /** 普通消息批注：用户对若干条普通消息摘录的多条批注（与 docQuote 不同时出现） */
@@ -296,7 +298,7 @@ export interface BotRuntime {
   }>;
   /** 当前主会话的压缩状态：估算用量、有效阈值、可执行性、在途压缩与最近结果 */
   getRootCompactionStatus(): Promise<CompactionStatusView>;
-  admitUserMessage(input: Pick<BotInputDraft, "text" | "attachments" | "quote" | "docQuote" | "messageNotes" | "from" | "wake" | "requestId"> & { visible?: boolean }): Promise<{ messageId: string }>;
+  admitUserMessage(input: Pick<BotInputDraft, "text" | "attachments" | "quote" | "quotes" | "docQuote" | "messageNotes" | "from" | "wake" | "requestId"> & { visible?: boolean }): Promise<{ messageId: string }>;
   submitInput(input: BotInputDraft): Promise<{ submissionId: string; messageId?: string }>;
   /** 一次事务准入同批尚未提交的输入，并在空闲时只启动一次运行；逐条保留 entry、requestId 幂等与顺序。 */
   submitInputBatch(inputs: BotInputDraft[]): Promise<Array<{ submissionId: string; messageId?: string }>>;

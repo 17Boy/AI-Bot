@@ -219,7 +219,7 @@ export async function createApp(service: SbotService, options: BackendOptions = 
       hostname: selfHostname,
       serverId: selfId,
       time: new Date().toISOString(),
-      features: ["messageNotes"],
+      features: ["messageNotes", "multiQuote"],
     };
     return health;
   });

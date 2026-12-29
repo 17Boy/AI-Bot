@@ -1,7 +1,8 @@
 /** 消息、引用、附件与用量 */
 import fs from "node:fs";
 import path from "node:path";
-import type { AnswerQuestionRequest, Attachment, DocQuote, DocumentMessage, MessageNoteItem, MessageQuote, MessagesPage, MessageView, SendMessageRequest, SendMessageResponse, UsageRange, UsageSourceFilter, UsageSummary } from "@sbot/protocol";
+import type { AnswerQuestionRequest, Attachment, DocQuote, DocumentMessage, MessageNoteItem, MessageQuote, MessagesPage, MessageView, MultiQuoteSendRequest, QuoteSelection, SendMessageRequest, SendMessageResponse, UsageRange, UsageSourceFilter, UsageSummary } from "@sbot/protocol";
+import { MULTI_QUOTE_MAX_ITEMS, mergeQuoteSelections } from "@sbot/protocol";
 import { ContinueRunError, messageIdFor, type BotInputDraft } from "@sbot/runtime";
 import { writeBotJson, type StoredBot } from "../botData.ts";
 import type { UploadFileInput, RegisterDirectoryRequest, RegisterFileRequest } from "../service.ts";
@@ -18,7 +19,10 @@ function schedulerEventId(requestId: string): string {
 export type SchedulerPayload = {
   text: string;
   attachments?: Attachment[];
+  /** 旧单条引用；多条引用只写 quotes */
   quote?: MessageQuote;
+  /** 多条引用快照（非空数组优先于 quote） */
+  quotes?: MessageQuote[];
   docQuote?: DocQuote;
   /** 普通消息批注（多条合并发送），与 docQuote 互斥；role 已按来源消息回填 */
   messageNotes?: MessageNoteItem[];
@@ -30,10 +34,12 @@ export type SchedulerPayload = {
   receivedAt?: number;
 };
 
-/** 批处理字符口径：正文 + 文档批注 + 消息批注（批注消息正文可以为空，不能只按正文算体积） */
+/** 批处理字符口径：正文 + 引用（含附件路径）+ 文档批注 + 消息批注（批注消息正文可以为空，不能只按正文算体积） */
 function payloadChars(payload: SchedulerPayload): number {
   return (
     payload.text.length +
+    (payload.quote ? JSON.stringify(payload.quote).length : 0) +
+    (payload.quotes ? JSON.stringify(payload.quotes).length : 0) +
     (payload.docQuote ? JSON.stringify(payload.docQuote).length : 0) +
     (payload.messageNotes ? JSON.stringify(payload.messageNotes).length : 0)
   );
@@ -49,7 +55,7 @@ export function decodeSchedulerPayload(source: string): { source: string } & Sch
   if (index < 0) return null;
   try {
     const payload = JSON.parse(Buffer.from(source.slice(index + marker.length), "base64url").toString("utf8")) as {
-      text?: unknown; attachments?: unknown; quote?: unknown; docQuote?: unknown; messageNotes?: unknown; wake?: unknown; visible?: unknown; from?: unknown;
+      text?: unknown; attachments?: unknown; quote?: unknown; quotes?: unknown; docQuote?: unknown; messageNotes?: unknown; wake?: unknown; visible?: unknown; from?: unknown;
       peerOrigin?: { botId?: unknown; name?: unknown };
       receivedAt?: unknown;
     };
@@ -60,6 +66,7 @@ export function decodeSchedulerPayload(source: string): { source: string } & Sch
       text: payload.text,
       ...(Array.isArray(payload.attachments) ? { attachments: payload.attachments as Attachment[] } : {}),
       ...(payload.quote && typeof payload.quote === "object" ? { quote: payload.quote as MessageQuote } : {}),
+      ...(Array.isArray(payload.quotes) ? { quotes: payload.quotes as MessageQuote[] } : {}),
       ...(payload.docQuote && typeof payload.docQuote === "object" && !Array.isArray(payload.docQuote) ? { docQuote: payload.docQuote as DocQuote } : {}),
       ...(Array.isArray(payload.messageNotes) ? { messageNotes: payload.messageNotes as MessageNoteItem[] } : {}),
       ...(typeof payload.wake === "string" ? { wake: payload.wake } : {}),
@@ -257,6 +264,63 @@ async function resolveDocumentImages(core: Core, botId: string, markdown: string
   return images;
 }
 
+/**
+ * 按被引用消息生成引用快照：文本超 2000 字截断；带 attachmentPath 时只取该附件且不带原文；
+ * 文档消息只给短标题与消息 id，不读正文、不接受附件选择。label 用于多条引用的序号前缀。
+ */
+function quoteSnapshotOf(
+  message: MessageView | null | undefined,
+  messageId: string | undefined,
+  attachmentPath: string | undefined,
+  label = "",
+): MessageQuote | undefined {
+  if (!messageId) return undefined;
+  if (!message) throw notFound(`${label}引用的消息不存在：${messageId}`, "quoted_message_not_found");
+  if (message.role !== "user" && message.role !== "bot") {
+    throw badRequest(`${label}只能引用用户消息或 Bot 消息`, "quote_unsupported");
+  }
+  if (message.document) {
+    if (attachmentPath !== undefined) throw badRequest(`${label}被引用的附件不存在`, "quote_attachment_not_found");
+    return { id: message.id, role: message.role, text: `[文档] ${message.text.trim() || "文档"}` };
+  }
+  const all = (message.attachments ?? []).map((att) => ({
+    name: att.name,
+    kind: att.kind,
+    path: att.path,
+  }));
+  const attachments = attachmentPath === undefined ? all : all.filter((att) => att.path === attachmentPath);
+  if (attachmentPath !== undefined && attachments.length === 0) {
+    throw badRequest(`${label}被引用的附件不存在`, "quote_attachment_not_found");
+  }
+  if (attachmentPath === undefined && message.text.trim() === "" && attachments.length === 0) {
+    throw badRequest(`${label}被引用的消息没有文字或附件`, "quote_empty");
+  }
+  return {
+    id: message.id,
+    role: message.role,
+    text: attachmentPath === undefined ? (message.text.length > QUOTE_MAX_CHARS ? `${message.text.slice(0, QUOTE_MAX_CHARS)}…` : message.text) : "",
+    ...(attachments.length ? { attachments } : {}),
+  };
+}
+
+/** 多引用选择归并：与客户端共用 mergeQuoteSelections，错误按原序号定位 */
+function mergeSelectionsWithIndex(
+  current: Array<{ selection: QuoteSelection; index: number }>,
+  next: QuoteSelection,
+  index: number,
+): { kept: Array<{ selection: QuoteSelection; index: number }>; outcome: "added" | "duplicate" | "covered" | "limit" | "locked" } {
+  const outcome = mergeQuoteSelections(current.map((item) => item.selection), next).outcome;
+  if (outcome !== "added") return { kept: current, outcome };
+  if (next.attachmentPath !== undefined) {
+    return { kept: [...current, { selection: next, index }], outcome };
+  }
+  const earliest = current.findIndex((item) => item.selection.messageId === next.messageId);
+  if (earliest < 0) return { kept: [...current, { selection: next, index }], outcome };
+  const rest = current.filter((item) => item.selection.messageId !== next.messageId);
+  rest.splice(earliest, 0, { selection: next, index });
+  return { kept: rest, outcome };
+}
+
 export function createMessages(core: Core) {
   const drainTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -303,6 +367,7 @@ export function createMessages(core: Core) {
             text: payload.text,
             ...(payload.attachments ? { attachments: payload.attachments } : {}),
             ...(payload.quote ? { quote: payload.quote } : {}),
+            ...(payload.quotes ? { quotes: payload.quotes } : {}),
             ...(payload.docQuote ? { docQuote: payload.docQuote } : {}),
             ...(payload.messageNotes ? { messageNotes: payload.messageNotes } : {}),
             visible: true,
@@ -318,6 +383,7 @@ export function createMessages(core: Core) {
             text: payload.text,
             ...(payload.attachments ? { attachments: payload.attachments } : {}),
             ...(payload.quote ? { quote: payload.quote } : {}),
+            ...(payload.quotes ? { quotes: payload.quotes } : {}),
             ...(payload.docQuote ? { docQuote: payload.docQuote } : {}),
             ...(payload.messageNotes ? { messageNotes: payload.messageNotes } : {}),
             visible: payload.visible ?? true,
@@ -391,6 +457,7 @@ export function createMessages(core: Core) {
             text: payload.text,
             ...(payload.attachments ? { attachments: payload.attachments } : {}),
             ...(payload.quote ? { quote: payload.quote } : {}),
+            ...(payload.quotes ? { quotes: payload.quotes } : {}),
             ...(payload.docQuote ? { docQuote: payload.docQuote } : {}),
             ...(payload.messageNotes ? { messageNotes: payload.messageNotes } : {}),
             visible: true,
@@ -498,33 +565,74 @@ export function createMessages(core: Core) {
     /** 引用回复：按消息 id 取被引用消息的作者、文本与附件摘要快照；给 attachmentPath 时只引用该附件。 */
     async resolveQuote(botId: string, messageId: string | undefined, attachmentPath?: string): Promise<MessageQuote | undefined> {
       if (!messageId) return undefined;
-      const message = await core.runtimeOf(botId).getMessage(messageId);
-      if (!message) throw notFound(`引用的消息不存在：${messageId}`, "quoted_message_not_found");
-      if (message.role !== "user" && message.role !== "bot") {
-        throw badRequest("只能引用用户消息或 Bot 消息", "quote_unsupported");
+      return quoteSnapshotOf(await core.runtimeOf(botId).getMessage(messageId), messageId, attachmentPath);
+    },
+
+    /** 多条引用的发送：解析引用（先于本次附件）与普通消息批注，任一无效整次不入队 */
+    async sendMultiQuoteMessage(botId: string, req: MultiQuoteSendRequest): Promise<SendMessageResponse> {
+      const receivedAt = Date.now();
+      const bot = core.readBot(botId);
+      const text = typeof req.text === "string" ? req.text : "";
+      const inputs = req.attachments ?? [];
+      if (!Array.isArray(req.quotes) || req.quotes.length === 0) {
+        throw badRequest("引用不能为空", "quotes_empty");
       }
-      if (message.document) {
-        if (attachmentPath !== undefined) throw badRequest("被引用的附件不存在", "quote_attachment_not_found");
-        return { id: message.id, role: message.role, text: `[文档] ${message.text.trim() || "文档"}` };
+      if (req.quotes.length > MULTI_QUOTE_MAX_ITEMS) {
+        throw badRequest(`一次最多引用 ${MULTI_QUOTE_MAX_ITEMS} 条`, "quotes_too_many");
       }
-      const all = (message.attachments ?? []).map((att) => ({
-        name: att.name,
-        kind: att.kind,
-        path: att.path,
-      }));
-      const attachments = attachmentPath === undefined ? all : all.filter((att) => att.path === attachmentPath);
-      if (attachmentPath !== undefined && attachments.length === 0) {
-        throw badRequest("被引用的附件不存在", "quote_attachment_not_found");
+      const rawNotes = req.messageNotes === undefined ? undefined : normalizeMessageNotes(req.messageNotes);
+      let messageNotes: MessageNoteItem[] | undefined;
+      if (rawNotes) {
+        const sources = await core.runtimeOf(botId).getMessagesByIds(rawNotes.map((note) => note.messageId));
+        messageNotes = rawNotes.map((note, index) => {
+          const source = sources.get(note.messageId);
+          if (!source || !isAnnotatableSource(source)) {
+            throw badRequest(`第 ${index + 1} 条批注的原消息不存在或不可批注`, "message_note_source_invalid");
+          }
+          return { messageId: note.messageId, role: source.role as MessageNoteItem["role"], excerpt: note.excerpt, comment: note.comment };
+        });
       }
-      if (attachmentPath === undefined && message.text.trim() === "" && attachments.length === 0) {
-        throw badRequest("被引用的消息没有文字或附件", "quote_empty");
+      if (text.trim() === "" && inputs.length === 0 && !messageNotes) throw badRequest("消息内容为空");
+      // 先归并选择（与客户端同一规则），再一次性批取来源消息；错误按提交时的原序号定位
+      let kept: Array<{ selection: QuoteSelection; index: number }> = [];
+      req.quotes.forEach((selection, index) => {
+        if (!selection || typeof selection.messageId !== "string" || selection.messageId.trim() === "") {
+          throw badRequest(`第 ${index + 1} 条引用缺少原消息`, "quotes_invalid");
+        }
+        if (selection.attachmentPath !== undefined && typeof selection.attachmentPath !== "string") {
+          throw badRequest(`第 ${index + 1} 条引用的附件路径必须是字符串`, "quotes_invalid");
+        }
+        const merged = mergeSelectionsWithIndex(kept, { messageId: selection.messageId, ...(selection.attachmentPath !== undefined ? { attachmentPath: selection.attachmentPath } : {}) }, index);
+        if (merged.outcome === "limit") throw badRequest(`一次最多引用 ${MULTI_QUOTE_MAX_ITEMS} 条`, "quotes_too_many");
+        kept = merged.kept;
+      });
+      const sources = await core.runtimeOf(botId).getMessagesByIds(kept.map((item) => item.selection.messageId));
+      const quotes = kept.map((item) => {
+        const quote = quoteSnapshotOf(sources.get(item.selection.messageId), item.selection.messageId, item.selection.attachmentPath, `第 ${item.index + 1} 条引用：`);
+        if (!quote) throw badRequest(`第 ${item.index + 1} 条引用缺少原消息`, "quotes_invalid");
+        return quote;
+      });
+      const attachments: Attachment[] = [];
+      for (const input of inputs) {
+        attachments.push(await core.resolveAttachmentInput(bot, input));
       }
-      return {
-        id: message.id,
-        role: message.role,
-        text: attachmentPath === undefined ? (message.text.length > QUOTE_MAX_CHARS ? `${message.text.slice(0, QUOTE_MAX_CHARS)}…` : message.text) : "",
-        ...(attachments.length ? { attachments } : {}),
-      };
+      const requestId = req.requestId || newId("req_");
+      await this.enqueueSchedulerEvent(botId, {
+        requestId,
+        type: "user_message",
+        source: "user",
+        priority: "user",
+        payload: {
+          text,
+          attachments,
+          quotes,
+          ...(messageNotes ? { messageNotes } : {}),
+          visible: true,
+          from: "user",
+          receivedAt,
+        },
+      });
+      return { accepted: true, messageId: messageIdFor(requestId) };
     },
 
     /** Bot 工具 send_document：把 Markdown 正文作为文档消息发给用户，不落实体文件 */

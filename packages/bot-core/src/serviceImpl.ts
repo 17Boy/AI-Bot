@@ -24,6 +24,7 @@ import type {
   RoutineView,
   RunCompactionRequest,
   SaveInheritanceRequest,
+  MultiQuoteSendRequest,
   SendMessageRequest,
   SendMessageResponse,
   SkillView,
@@ -353,6 +354,10 @@ export class BotCoreService implements SbotService, CoreHost, TaskHost {
 
   sendMessage(botId: string, req: SendMessageRequest): Promise<SendMessageResponse> {
     return this.core.sendMessage(botId, req);
+  }
+
+  sendMultiQuoteMessage(botId: string, req: MultiQuoteSendRequest): Promise<SendMessageResponse> {
+    return this.core.sendMultiQuoteMessage(botId, req);
   }
 
   answerQuestion(botId: string, messageId: string, req: AnswerQuestionRequest): Promise<{ ok: true }> {

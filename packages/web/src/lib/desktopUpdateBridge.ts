@@ -17,7 +17,8 @@ export function computeDesktopDraftState(): { hasDraft: boolean } {
         (bot.draft || "").trim() ||
         (bot.draftFiles?.length ?? 0) > 0 ||
         (bot.draftDirs?.length ?? 0) > 0 ||
-        bot.draftQuote ||
+        (bot.draftQuotes?.length ?? 0) > 0 ||
+
         bot.sending ||
         bot.uploading
       ) {

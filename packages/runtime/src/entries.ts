@@ -21,8 +21,10 @@ export type UserMessageData = {
   /** 来自其他 Bot 时的发送者（Bot 间消息按 peer 来源处理） */
   peer?: JsonValue;
   attachments?: JsonValue;
-  /** 引用回复：被引用消息的 id、作者与摘要（已落库，展示时不再回查） */
+  /** 旧单条引用：被引用消息的 id、作者与摘要（已落库，展示时不再回查） */
   quote?: JsonValue;
+  /** 多条引用快照（非空数组优先于 quote；已落库，展示时不再回查） */
+  quotes?: JsonValue;
   /** 文档批注：文件与每条批注的原文、评论（已落库，展示时不再回查） */
   docQuote?: JsonValue;
   /** 消息批注：每条含来源消息 id、作者角色、原文摘录与用户意见（已落库，展示时不再回查） */
@@ -318,6 +320,7 @@ export function projectEntry(
         ...(peer ? { peer: { direction: "in" as const, botId: peer.botId, name: peer.name } } : {}),
         ...(attachments ? { attachments } : {}),
         ...(data?.quote && !Array.isArray(data.quote) ? { quote: data.quote as unknown as MessageQuote } : {}),
+        ...(Array.isArray(data?.quotes) && data.quotes.length > 0 ? { quotes: data.quotes as unknown as MessageQuote[] } : {}),
         ...(data?.docQuote && !Array.isArray(data.docQuote) ? { docQuote: data.docQuote as unknown as DocQuote } : {}),
         ...(Array.isArray(data?.messageNotes) ? { messageNotes: data.messageNotes as unknown as MessageNoteItem[] } : {}),
       };

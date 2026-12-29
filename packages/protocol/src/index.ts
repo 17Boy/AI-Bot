@@ -378,6 +378,55 @@ export interface MessageQuote {
   attachments?: QuotedAttachment[];
 }
 
+/**
+ * 一次发送里的引用选择：由客户端按用户实际选择给出（整条时无 attachmentPath，单附件时为该附件 path）。
+ * 展示快照由服务端按 id 解析，客户端不凭正文或附件数量反推选择。
+ */
+export interface QuoteSelection {
+  messageId: string;
+  attachmentPath?: string;
+}
+
+/** 一次发送最多引用的条数；超出拒绝，不截断 */
+export const MULTI_QUOTE_MAX_ITEMS = 10;
+
+/** 合并结果：added 追加/整条覆盖同源单件；duplicate 完全重复；covered 已有整条时选其附件；limit 超过上限 */
+export type QuoteMergeOutcome = "added" | "duplicate" | "covered" | "limit" | "locked";
+
+/** 引用去重键：消息 id + 明确选择的附件 path（整条为空） */
+export function quoteSelectionKey(selection: QuoteSelection): string {
+  return `${selection.messageId}|${selection.attachmentPath ?? ""}`;
+}
+
+/**
+ * 前后端共用的引用归并规则：按二元组精确去重；整条引用覆盖同源单件（占最早同源项位置、移除其余同源项）；
+ * 已有整条时再选其附件忽略。返回新数组，不修改入参。
+ */
+export function mergeQuoteSelections(
+  current: QuoteSelection[],
+  next: QuoteSelection,
+): { selections: QuoteSelection[]; outcome: QuoteMergeOutcome } {
+  const key = quoteSelectionKey(next);
+  if (current.some((item) => quoteSelectionKey(item) === key)) {
+    return { selections: current, outcome: "duplicate" };
+  }
+  if (next.attachmentPath !== undefined) {
+    if (current.some((item) => item.messageId === next.messageId && item.attachmentPath === undefined)) {
+      return { selections: current, outcome: "covered" };
+    }
+    if (current.length >= MULTI_QUOTE_MAX_ITEMS) return { selections: current, outcome: "limit" };
+    return { selections: [...current, next], outcome: "added" };
+  }
+  const earliest = current.findIndex((item) => item.messageId === next.messageId);
+  if (earliest < 0) {
+    if (current.length >= MULTI_QUOTE_MAX_ITEMS) return { selections: current, outcome: "limit" };
+    return { selections: [...current, next], outcome: "added" };
+  }
+  const rest = current.filter((item) => item.messageId !== next.messageId);
+  rest.splice(earliest, 0, next);
+  return { selections: rest, outcome: "added" };
+}
+
 /** 文档批注里的一条：选中的原文（历史整篇意见为空）与用户的评论（可为空，表示只选不评） */
 export interface DocQuoteItem {
   /** 选中的原文（纯文本，超 2000 字截断）；历史整篇意见批注为空 */
@@ -434,7 +483,10 @@ export interface MessageView {
   document?: DocumentMessage;
   wake?: string;
   peer?: MessagePeer;
+  /** 旧单条引用；新多条引用只写 quotes，不双写 */
   quote?: MessageQuote;
+  /** 多条引用快照（非空数组优先于 quote）；每条可整条或只含一个附件 */
+  quotes?: MessageQuote[];
   /** 文档批注（多条批注合并发送），与 quote 不同时出现 */
   docQuote?: DocQuote;
   /** 普通消息批注（多条跨消息批注合并成一条发送），与 docQuote 不同时出现 */
@@ -485,13 +537,24 @@ export type AttachmentInput =
 export interface SendMessageRequest {
   text: string;
   attachments?: AttachmentInput[];
-  /** 引用回复：被引用消息的 id */
+  /** 引用回复：被引用消息的 id（单条引用沿用旧字段） */
   quoteMessageId?: string;
   /** 只引用被引用消息里的这一个附件（附件 path），此时引用块不带原文 */
   quoteAttachmentPath?: string;
   /** 文档批注：此时不解析 quoteMessageId / quoteAttachmentPath */
   docQuote?: DocQuote;
   /** 普通消息批注（与 docQuote 互斥；可与 text、attachments、quoteMessageId 同时出现） */
+  messageNotes?: MessageNoteItem[];
+  requestId?: string;
+}
+
+/** 多条引用的发送请求：只走 POST /messages/multi-quote，不复用单条字段 */
+export interface MultiQuoteSendRequest {
+  text: string;
+  attachments?: AttachmentInput[];
+  /** 非空引用数组；选择按顺序提交，服务端按原序号报错 */
+  quotes: QuoteSelection[];
+  /** 普通消息批注（与文档批注互斥；可与引用、正文同时出现） */
   messageNotes?: MessageNoteItem[];
   requestId?: string;
 }

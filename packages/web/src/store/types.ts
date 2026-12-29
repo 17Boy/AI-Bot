@@ -4,12 +4,12 @@ import type {
   ContextMenuState,
   CreateBotRequest,
   DocQuote,
+  DraftQuote,
   ExportDraft,
   FrpView,
   InheritDraft,
   LoginAction,
   MessageNoteItem,
-  MessageQuote,
   PreviewItem,
   ProviderAuthMethod,
   ProviderHeader,
@@ -24,7 +24,7 @@ import type {
   UsageSourceFilter,
 } from "../types";
 import type { TransferItem } from "../lib/inherit";
-import type { UserTodo, UserTodoMarkRequest } from "@sbot/protocol";
+import type { QuoteMergeOutcome, UserTodo, UserTodoMarkRequest } from "@sbot/protocol";
 
 export type PanelKey =
   | "home"
@@ -316,7 +316,12 @@ export interface AppState {
   /** 切换主模型（持久生效）后继续本次失败运行 */
   switchModelAndContinue: (botId: string, messageId: string, ref: string) => Promise<void>;
   setBotDraft: (botId: string, draft: string) => void;
-  setBotQuote: (botId: string, quote: MessageQuote | null) => void;
+  /** 追加一条引用：按二元组去重、整条覆盖同源单件；返回归并结果，超限由界面提示 */
+  addBotQuote: (botId: string, quote: DraftQuote) => QuoteMergeOutcome;
+  /** 移除草稿中指定位置的引用 */
+  removeBotQuote: (botId: string, index: number) => void;
+  /** 清空全部引用 */
+  clearBotQuotes: (botId: string) => void;
   addBotFiles: (botId: string, files: File[]) => void;
   removeBotFile: (botId: string, index: number) => void;
   addBotDirs: (botId: string, dirs: { name: string; path: string }[]) => void;

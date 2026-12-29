@@ -25,6 +25,7 @@ import type {
   ProviderView,
   RoutineView,
   SaveInheritanceRequest,
+  MultiQuoteSendRequest,
   SendMessageRequest,
   SendMessageResponse,
   SkillView,
@@ -230,6 +231,8 @@ export interface Core {
   listMessages(botId: string, options: { before?: string; around?: string; limit?: number }): Promise<MessagesPage>;
   searchMessages(botId: string, options: { query: string; limit?: number }): Promise<MessageView[]>;
   sendMessage(botId: string, req: SendMessageRequest): Promise<SendMessageResponse>;
+  /** 多条引用发送：专用路径，复用单条快照规则与附件处理，任一引用无效整次不入队 */
+  sendMultiQuoteMessage(botId: string, req: MultiQuoteSendRequest): Promise<SendMessageResponse>;
   resolveQuote(botId: string, messageId: string | undefined, attachmentPath?: string): Promise<MessageQuote | undefined>;
   attachmentFromRecord(botId: string, record: StoredBot["attachments"][string]): Attachment;
   resolveAttachmentInput(bot: StoredBot, input: NonNullable<SendMessageRequest["attachments"]>[number]): Promise<Attachment>;

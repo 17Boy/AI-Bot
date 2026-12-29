@@ -1,5 +1,6 @@
 import { MultiServerRoutes, Routes } from "@sbot/protocol";
 import type {
+  MultiQuoteSendRequest,
   AddServerRequest,
   AnswerQuestionRequest,
   Attachment,
@@ -551,6 +552,18 @@ export async function sendMessage(
   request: SendMessageRequest,
 ): Promise<SendMessageResponse> {
   return apiFetch(server, Routes.messages(botId), {
+    method: "POST",
+    json: request,
+  });
+}
+
+/** 多条引用专用路径：旧后端没有该路由会直接 404，客户端保留草稿、不回退单条重发 */
+export async function sendMultiQuoteMessage(
+  server: ServerRef,
+  botId: string,
+  request: MultiQuoteSendRequest,
+): Promise<SendMessageResponse> {
+  return apiFetch(server, `${Routes.messages(botId)}/multi-quote`, {
     method: "POST",
     json: request,
   });

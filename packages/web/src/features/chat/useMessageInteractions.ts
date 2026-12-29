@@ -121,7 +121,7 @@ export function useMessageInteractions(
   serverId = "",
 ) {
   const showToast = useAppStore((s) => s.showToast);
-  const setBotQuote = useAppStore((s) => s.setBotQuote);
+  const addBotQuote = useAppStore((s) => s.addBotQuote);
 
   const [pressingId, setPressingId] = useState<string | null>(null);
   const [menu, setMenu] = useState<MessageMenuState | null>(null);
@@ -161,7 +161,7 @@ export function useMessageInteractions(
       path: att.path,
     }));
     if (!text && attachments.length === 0) return;
-    setBotQuote(bot.id, {
+    addBotQuote(bot.id, {
       id: message.id,
       role: message.role === "user" ? "user" : "bot",
       text,
@@ -179,7 +179,7 @@ export function useMessageInteractions(
   ) => {
     setMenu({
       message,
-      canReply: canQuoteMessage(message),
+      canReply: canQuoteMessage(message) && !bot?.sending,
       ...(file ? { file } : {}),
       ...(image ? { image } : {}),
       anchor,
@@ -189,11 +189,12 @@ export function useMessageInteractions(
   /** 只引用消息里的某一个文件附件 */
   const quoteFile = (message: MessageView, att: Attachment) => {
     if (!bot || !canQuoteMessage(message)) return;
-    setBotQuote(bot.id, {
+    addBotQuote(bot.id, {
       id: message.id,
       role: message.role === "user" ? "user" : "bot",
       text: "",
       attachments: [{ name: att.name, kind: att.kind, path: att.path }],
+      attachmentPath: att.path,
     });
   };
 
@@ -202,7 +203,11 @@ export function useMessageInteractions(
     if (!bot) return;
     const quote = imageQuoteOf(image);
     if (!quote) return;
-    setBotQuote(bot.id, quote);
+    const attachmentPath = quote.attachments?.[0]?.path;
+    addBotQuote(bot.id, {
+      ...quote,
+      ...(attachmentPath !== undefined ? { attachmentPath } : {}),
+    });
   };
 
   const stopPress = () => {

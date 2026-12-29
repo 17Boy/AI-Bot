@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { ContinueRunRequest, SendMessageRequest } from "@sbot/protocol";
+import type { ContinueRunRequest, MultiQuoteSendRequest, SendMessageRequest } from "@sbot/protocol";
 import type { SbotService } from "@sbot/bot-core";
 import { badRequest, requireObject } from "../errors.ts";
 import { objectBody, parseLimit, requireLocalClient, requireString, type BotParams, type MessageParams } from "./shared.ts";
@@ -10,6 +10,14 @@ const SEND_MESSAGE_BODY = objectBody({
   quoteMessageId: { type: "string" },
   quoteAttachmentPath: { type: "string" },
   docQuote: { type: "object" },
+  messageNotes: { type: "array" },
+  requestId: { type: "string" },
+});
+
+const MULTI_QUOTE_BODY = objectBody({
+  text: { type: "string" },
+  attachments: { type: "array" },
+  quotes: { type: "array" },
   messageNotes: { type: "array" },
   requestId: { type: "string" },
 });
@@ -53,6 +61,27 @@ export function registerMessageRoutes(app: FastifyInstance, service: SbotService
       if (body.attachments?.some((item) => item?.type === "local-path" || item?.type === "local-dir")) requireLocalClient(req);
       const result = await service.sendMessage(req.params.botId, body);
       req.log.info({ botId: req.params.botId, messageId: result.messageId, attachments: body.attachments?.length ?? 0, quoteMessageId: body.quoteMessageId, quoteAttachmentPath: body.quoteAttachmentPath, docQuoteItems: body.docQuote?.items?.length ?? 0, messageNotes: body.messageNotes?.length ?? 0 }, "message accepted");
+      return result;
+    },
+  );
+
+  // 多条引用：专用路径，旧后端没有该路由会直接 404，客户端保留草稿、不回退重发
+  app.post<{ Params: BotParams; Body: MultiQuoteSendRequest }>(
+    "/api/bots/:botId/messages/multi-quote",
+    { schema: { body: MULTI_QUOTE_BODY } },
+    async (req) => {
+      const body = req.body;
+      if (typeof body.text !== "string") throw badRequest("text 必须是字符串");
+      if (body.attachments !== undefined && !Array.isArray(body.attachments)) throw badRequest("attachments 必须是数组");
+      if (!Array.isArray(body.quotes) || body.quotes.length === 0) throw badRequest("quotes 必须是非空数组");
+      if (body.messageNotes !== undefined && !Array.isArray(body.messageNotes)) throw badRequest("messageNotes 必须是数组");
+      const bodyRecord = body as unknown as Record<string, unknown>;
+      if (bodyRecord.quoteMessageId !== undefined || bodyRecord.quoteAttachmentPath !== undefined || bodyRecord.docQuote !== undefined) {
+        throw badRequest("多条引用不能混用单条引用字段或文档批注", "quotes_conflict");
+      }
+      if (body.attachments?.some((item) => item?.type === "local-path" || item?.type === "local-dir")) requireLocalClient(req);
+      const result = await service.sendMultiQuoteMessage(req.params.botId, body);
+      req.log.info({ botId: req.params.botId, messageId: result.messageId, attachments: body.attachments?.length ?? 0, quotes: body.quotes.length, messageNotes: body.messageNotes?.length ?? 0 }, "multi-quote message accepted");
       return result;
     },
   );

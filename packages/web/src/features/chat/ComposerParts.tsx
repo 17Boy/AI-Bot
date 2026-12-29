@@ -1,7 +1,8 @@
 import { useAppStore } from "../../store/appStore";
 import { hasUsableModelNotice } from "../../lib/utils";
 import { Icon } from "../../components/Icon";
-import type { Bot, MessageQuote } from "../../types";
+import { QuoteList } from "./QuoteList";
+import type { Bot, DraftQuote } from "../../types";
 
 export function ComposerNotice({ bot }: { bot: Bot | null }) {
   const setPanel = useAppStore((s) => s.setPanel);
@@ -22,37 +23,24 @@ export function ComposerNotice({ bot }: { bot: Bot | null }) {
 
 export function ComposerQuote({
   bot,
-  quote,
+  quotes,
 }: {
   bot: Bot | null;
-  quote: MessageQuote | undefined;
+  quotes: DraftQuote[] | undefined;
 }) {
-  const setBotQuote = useAppStore((s) => s.setBotQuote);
-  if (!bot || !quote) return null;
+  const removeBotQuote = useAppStore((s) => s.removeBotQuote);
+  const clearBotQuotes = useAppStore((s) => s.clearBotQuotes);
+  if (!bot || !quotes?.length) return null;
   return (
     <div className="composerQuote">
-      <div className="quote">
-        <div className="quoteHead">
-          <span className="quoteWho">
-            {quote.role === "user" ? "你" : "Bot"}
-          </span>
-          <button
-            type="button"
-            className="ib quoteClose"
-            title="取消引用"
-            onClick={() => setBotQuote(bot.id, null)}
-          >
-            <Icon name="x" />
-          </button>
-        </div>
-        {quote.text && <span className="quoteText">{quote.text}</span>}
-        {quote.attachments?.map((att, index) => (
-          <span className="quoteFile" key={index}>
-            <Icon name={att.kind === "dir" ? "folder" : "file-text"} />
-            <span className="quoteFileName">{att.name}</span>
-          </span>
-        ))}
-      </div>
+      <QuoteList
+        quotes={quotes}
+        botId={bot.id}
+        editable
+        locked={!!bot.sending}
+        onRemove={(index) => removeBotQuote(bot.id, index)}
+        onClear={() => clearBotQuotes(bot.id)}
+      />
     </div>
   );
 }
@@ -60,11 +48,13 @@ export function ComposerQuote({
 export function ComposerToolbar({
   canSend,
   uploading,
+  locked,
   onAttach,
   onSend,
 }: {
   canSend: boolean;
   uploading: boolean;
+  locked?: boolean;
   onAttach: () => void;
   onSend: (trusted: boolean) => void | Promise<void>;
 }) {
@@ -73,7 +63,7 @@ export function ComposerToolbar({
       <button
         className="ib"
         title="添加附件"
-        disabled={uploading}
+        disabled={uploading || locked}
         onClick={onAttach}
       >
         <Icon name="plus" />

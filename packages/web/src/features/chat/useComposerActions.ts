@@ -27,6 +27,7 @@ export function useComposerActions(
   const draft = bot?.draft || "";
   const draftFiles = bot?.draftFiles || [];
   const draftDirs = bot?.draftDirs || [];
+  const hasQuote = (bot?.draftQuotes?.length ?? 0) > 0;
 
   useEffect(() => {
     const box = promptRef.current;
@@ -37,13 +38,13 @@ export function useComposerActions(
 
   // 引用某条消息时聚焦输入框，便于直接输入回复
   useEffect(() => {
-    if (bot?.draftQuote) promptRef.current?.focus();
-  }, [bot?.draftQuote]);
+    if (hasQuote) promptRef.current?.focus();
+  }, [hasQuote]);
 
   const handleSend = async (trusted?: boolean) => {
     if (!bot || bot.sending) return;
     if (!draftFiles.length && !draftDirs.length && !draft.trim()) return;
-    if (!draftFiles.length && !draftDirs.length && !bot.draftQuote && isExplicitUpdateCommand(draft)) {
+    if (!draftFiles.length && !draftDirs.length && !hasQuote && isExplicitUpdateCommand(draft)) {
       const state = useAppStore.getState();
       const server = currentServer(state);
       const bridge = window.sbotDesktop;

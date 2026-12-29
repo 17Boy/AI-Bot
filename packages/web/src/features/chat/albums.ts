@@ -14,6 +14,7 @@ function imageOnly(message: MessageView): boolean {
   if (
     message.text.trim() ||
     message.quote ||
+    message.quotes?.length ||
     message.docQuote ||
     message.messageNotes?.length ||
     message.question ||

@@ -17,6 +17,7 @@ import { ImageMenuItems } from "../../components/ImageMenu";
 import type { MessageMenuState } from "./useMessageInteractions";
 import { Markdown } from "./Markdown";
 import { DocumentRow } from "./DocumentRow";
+import { QuoteList } from "./QuoteList";
 import { isAnnotatableMessage } from "./notes/annotatable";
 import { MessageNotesBlock } from "./notes/MessageNotesBlock";
 import { clearNoteMarks, wrapMessageMarks } from "./notes/noteText";
@@ -375,57 +376,10 @@ function DocQuoteBlock({ docQuote, botId }: { docQuote: DocQuote; botId: string 
   );
 }
 
-function QuoteBlock({ quote, botId }: { quote: MessageQuote; botId: string }) {
-  const jumpToMessage = useAppStore((s) => s.jumpToMessage);
-  const content = (
-    <>
-      <div className="quoteHead">
-        <span className="quoteWho">
-          {quote.role === "user" ? "你" : "Bot"}
-        </span>
-      </div>
-      {quote.text && <span className="quoteText">{quote.text}</span>}
-      {quote.attachments?.map((att, index) => (
-        <span className="quoteFile" key={index}>
-          <Icon name={att.kind === "dir" ? "folder" : "file-text"} />
-          <span className="quoteFileName">{att.name}</span>
-        </span>
-      ))}
-    </>
-  );
-  // 旧数据可能只有文本快照没有原消息 id，此时保持纯展示
-  const targetId = quote.id;
-  if (!targetId) return <div className="quote">{content}</div>;
-  const jump = () => void jumpToMessage(botId, targetId);
-  return (
-    <div
-      className="quote clickable"
-      role="button"
-      tabIndex={0}
-      title="跳转到原消息"
-      onClick={(e) => {
-        // 正在卡片内拖选文字时不触发跳转
-        const selection = window.getSelection();
-        if (
-          selection &&
-          !selection.isCollapsed &&
-          selection.toString() &&
-          selection.anchorNode &&
-          e.currentTarget.contains(selection.anchorNode)
-        )
-          return;
-        jump();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          jump();
-        }
-      }}
-    >
-      {content}
-    </div>
-  );
+/** 已发消息的引用快照：非空 quotes 优先，否则把旧单条 quote 包装成一项 */
+function messageQuotes(message: MessageView): MessageQuote[] {
+  if (message.quotes?.length) return message.quotes;
+  return message.quote ? [message.quote] : [];
 }
 
 function FileFolderAction({
@@ -1192,7 +1146,9 @@ export function MessageItem({
                   <PeerMessage wake={peerWake} text={m.text} />
                 ) : (
                   <div className="bubble" onClick={onBubbleClick}>
-                    {m.quote && <QuoteBlock quote={m.quote} botId={bot.id} />}
+                    {messageQuotes(m).length > 0 && (
+                      <QuoteList quotes={messageQuotes(m)} botId={bot.id} />
+                    )}
                     {m.docQuote && <DocQuoteBlock docQuote={m.docQuote} botId={bot.id} />}
                     {m.messageNotes?.length ? (
                       <MessageNotesBlock notes={m.messageNotes} botId={bot.id} />

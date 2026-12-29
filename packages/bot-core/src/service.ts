@@ -25,6 +25,7 @@ import type {
   RoutineView,
   RunCompactionRequest,
   SaveInheritanceRequest,
+  MultiQuoteSendRequest,
   SendMessageRequest,
   SendMessageResponse,
   SkillView,
@@ -180,6 +181,8 @@ export interface SbotService {
   listMessages(botId: string, options: { before?: string; around?: string; after?: string; limit?: number }): Promise<MessagesPage>;
   searchMessages(botId: string, options: { query: string; limit?: number }): Promise<MessageView[]>;
   sendMessage(botId: string, req: SendMessageRequest): Promise<SendMessageResponse>;
+  /** 多条引用发送：专用路径，复用单条快照规则与附件处理，任一引用无效整次不入队 */
+  sendMultiQuoteMessage(botId: string, req: MultiQuoteSendRequest): Promise<SendMessageResponse>;
   answerQuestion(botId: string, messageId: string, req: AnswerQuestionRequest): Promise<{ ok: true }>;
   abortBot(botId: string): Promise<{ ok: true }>;
   /** 失败后继续运行：仅当前可恢复的失败提示可受理，原生 continue 不发新消息 */

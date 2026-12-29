@@ -111,11 +111,12 @@ export function ImageMenu({
   onClose: () => void;
 }) {
   const botId = useAppStore((s) => currentBot(s)?.id) ?? "";
-  const setBotQuote = useAppStore((s) => s.setBotQuote);
+  const addBotQuote = useAppStore((s) => s.addBotQuote);
+  const bot = useAppStore((s) => currentBot(s));
   const showToast = useAppStore((s) => s.showToast);
   // 从消息打开的图片带来源：查看器里的图片菜单同样提供「引用回复」（只引用这一张）
   const quote = imageQuoteOf(image);
-  const canReply = !!quote && !!botId;
+  const canReply = !!quote && !!botId && !bot?.sending;
   return (
     <ActionMenu
       anchor={anchor}
@@ -130,8 +131,11 @@ export function ImageMenu({
         onReply={
           canReply
             ? () => {
-                setBotQuote(botId, quote);
-                showToast("已引用图片");
+                const outcome = addBotQuote(botId, {
+                  ...quote,
+                  ...(quote.attachments?.[0]?.path !== undefined ? { attachmentPath: quote.attachments[0].path } : {}),
+                });
+                if (outcome !== "limit" && outcome !== "locked") showToast("已引用图片");
               }
             : undefined
         }

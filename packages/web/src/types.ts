@@ -12,6 +12,8 @@ import type {
   MemoryFileView,
   MessageQuote,
   MessageView,
+  QuoteSelection,
+  MultiQuoteSendRequest,
   ProviderAuthMethod,
   ProviderView,
   QuestionTimeout,
@@ -59,6 +61,8 @@ export type {
   MessageNoteItem,
   MessageQuote,
   MessageRole,
+  QuoteSelection,
+  MultiQuoteSendRequest,
   MessagesPage,
   MessageView,
   QuoteRole,
@@ -108,6 +112,12 @@ export interface ProviderPreset {
   }[];
 }
 
+/** 输入区草稿里的一条引用：保存明确选择（attachmentPath 缺省为整条）与服务端风格的展示预览 */
+export interface DraftQuote extends MessageQuote {
+  /** 这一条只引用该附件 path；缺省表示整条消息 */
+  attachmentPath?: string;
+}
+
 /** 客户端 Bot 视图：后端 BotSummary + 客户端本地状态与按需加载的面板数据。 */
 export interface Bot extends Omit<BotSummary, "status" | "thinking"> {
   status: BotStatus;
@@ -116,7 +126,7 @@ export interface Bot extends Omit<BotSummary, "status" | "thinking"> {
   draft?: string;
   draftFiles?: DraftFile[];
   draftDirs?: DraftDir[];
-  draftQuote?: MessageQuote;
+  draftQuotes?: DraftQuote[];
   usageRange?: UsageRange;
   usageSource?: UsageSourceFilter;
   usageProvider?: string;
