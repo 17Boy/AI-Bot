@@ -24,12 +24,27 @@ const REPLY_KEY = "bot_reply";
 /** Worker 命令默认超时（秒）：模型未显式传 timeout 时使用，避免卡死；模型可按需覆盖 */
 const WORKER_COMMAND_TIMEOUT_SEC = 180;
 
-/** 给 bash/powershell 注入默认 timeout，不覆盖调用方显式给出的值 */
+/** 给 bash/powershell 注入默认 timeout，不覆盖调用方显式给出的值；同步工具描述与 timeout 参数说明。 */
 function withDefaultTimeout(tool: ToolRegistration): ToolRegistration {
   if (tool.name !== "bash" && tool.name !== "powershell") return tool;
   const execute = tool.execute;
+  const schema = tool.parameters as Record<string, unknown> & {
+    properties?: Record<string, Record<string, unknown>>;
+  };
+  const timeout = schema.properties?.timeout;
+  const parameters = timeout
+    ? {
+        ...schema,
+        properties: {
+          ...schema.properties,
+          timeout: { ...timeout, description: `Timeout in seconds (optional; defaults to ${WORKER_COMMAND_TIMEOUT_SEC}).` },
+        },
+      }
+    : schema;
   return {
     ...tool,
+    description: `${tool.description} If timeout is omitted, the command times out after ${WORKER_COMMAND_TIMEOUT_SEC} seconds; pass timeout to override.`,
+    parameters,
     execute: (args, api, context) => {
       const input = args as Record<string, unknown>;
       const next = input.timeout === undefined ? { ...input, timeout: WORKER_COMMAND_TIMEOUT_SEC } : input;

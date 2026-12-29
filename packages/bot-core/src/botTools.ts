@@ -252,7 +252,7 @@ function memoryTools(host: CoreHost, botId: string): ToolRegistration[] {
     }),
     defineTool({
       name: "memory_write",
-      description: "原子写入或改名后写入长期记忆 Markdown 文件；只接受相对 .md 路径。不要写入密码、口令、密钥、Token 等敏感凭据。成功只返回文件名与字符数，不回传记忆内容；要看内容用 memory_read。",
+      description: "原子写入或改名后写入长期记忆 Markdown 文件；只接受相对 .md 路径。成功只返回文件名与字符数，不回传记忆内容；要看内容用 memory_read。",
       parameters: obj({ name: str(), content: str(), oldName: opt(str()) }),
       execute: async (args) => run(async () => {
         const name = args.name.trim();
@@ -662,7 +662,7 @@ export function createBotExtension(host: CoreHost, botId: string): Extension {
         return [
           "可调度模型目录（不含凭据）：",
           ...models.map((model) =>
-            `- ${model.providerName}/${model.modelId}（模型 ${model.model}，上下文 ${model.contextWindow}，输出上限 ${model.maxTokens ?? "默认"}，输入 ${model.inputModalities.join("/") || "未知"}）`,
+            `- ${model.providerName}/${model.modelId}（模型 ${model.model}）`,
           ),
         ].join("\n");
       }),
