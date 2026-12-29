@@ -625,6 +625,9 @@ mark.docMark[data-active] {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* line-clamp 的多余行会画进下内边距，露出下一行字头；按内容盒裁掉，保留 3 行且不裁最后一行 */
+  overflow: clip;
+  overflow-clip-margin: content-box;
   width: 100%;
   padding: 2px 0 2px 24px;
   color: var(--ink);
