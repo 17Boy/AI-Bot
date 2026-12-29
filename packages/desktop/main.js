@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { inspectLocalPath } from "./localPath.js";
+import { DESKTOP_TOKEN_HEADER, desktopAuthHeadersFor } from "./desktopAuthHeaders.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import electronUpdater from "electron-updater";
@@ -64,7 +65,6 @@ const UPDATE_IDLE_POLL_MS = 5_000;
 const UPDATE_COMMAND_USER_IDLE_SEC = 5;
 const RENDERER_QUERY_TIMEOUT_MS = 1_500;
 const INSTALL_QUIT_GUARD_MS = 15_000;
-const DESKTOP_TOKEN_HEADER = "x-sbot-desktop-token";
 const POWER_INPUT_POLL_MS = 250;
 const POWER_SNAPSHOT_POLL_MS = 1_000;
 const POWER_COUNTDOWN_MS = 60_000;
@@ -859,19 +859,20 @@ async function authBridgeCall(work) {
   }
 }
 
-/** 仅给本机后端 origin 的请求注入桌面私有头；重定向或跨源请求不会携带。 */
+/**
+ * 给本机后端的请求注入桌面私有头：HTTP 只限 baseOrigin；聊天订阅的 WS 只限本机
+ * `ws://host:port/api/watch` 且必须来自可信主窗口 webContents。
+ * 外站/其他端口/其他路径与其他 webContents 不附带；凭据不进 URL、日志与渲染层。
+ */
 function installDesktopAuthHeaders() {
   session.defaultSession.webRequest.onBeforeSendHeaders(
-    { urls: [`${baseOrigin}/*`] },
+    { urls: [`${baseOrigin}/*`, `ws://${host}:${port}/api/watch*`] },
     (details, callback) => {
-      const requestHeaders = { ...details.requestHeaders };
-      try {
-        if (backendDesktopToken && new URL(details.url).origin === baseOrigin) {
-          requestHeaders[DESKTOP_TOKEN_HEADER] = backendDesktopToken;
-        }
-      } catch {
-        // 非法 URL 不注入
-      }
+      const requestHeaders = desktopAuthHeadersFor(details, {
+        desktopToken: backendDesktopToken,
+        baseOrigin,
+        trustedWebContentsId: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : undefined,
+      });
       callback({ requestHeaders });
     },
   );
