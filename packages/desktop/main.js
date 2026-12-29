@@ -57,7 +57,8 @@ const baseUrl = `http://${host}:${port}`;
 const baseOrigin = new URL(baseUrl).origin;
 const START_TIMEOUT_MS = 30_000;
 const HEALTH_POLL_MS = 300;
-const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const UPDATE_RETRY_CAP_MS = 30 * 60 * 1000;
 const UPDATE_IDLE_MS = 60_000;
 const UPDATE_IDLE_POLL_MS = 5_000;
 const UPDATE_COMMAND_USER_IDLE_SEC = 5;
@@ -1773,7 +1774,7 @@ async function powerTick() {
 function scheduleUpdateRetry() {
   if (updateRetryTimer) return;
   if (!immediateUpdateIntent && !desktopUpdateConfig.autoInstallIdle) return;
-  const delay = Math.min(30_000 * 2 ** updateRetryAttempt, UPDATE_CHECK_INTERVAL_MS);
+  const delay = Math.min(30_000 * 2 ** updateRetryAttempt, UPDATE_RETRY_CAP_MS);
   updateRetryAttempt = Math.min(updateRetryAttempt + 1, 6);
   logDesktop("update.retry_scheduled", { delay, attempt: updateRetryAttempt });
   updateRetryTimer = setTimeout(() => {
