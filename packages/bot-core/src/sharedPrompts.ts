@@ -21,9 +21,9 @@ export function sharedBotPromptSections(host: CoreHost, botId: string): PromptSe
       const skills = await host.skillViews(botId);
       if (skills.length === 0) return undefined;
       return [
-        "可用 Skill（按需加载，不要预先读取全部内容）：",
+        "可用 Skill（Worker 实干的专项流程；Bot 看索引了解能力，不预先读正文；Worker 按需 read 正文执行）：",
         ...skills.map((skill) => `- ${skill.name}: ${skill.description || "无描述"}（skills/${skill.id}/SKILL.md）`),
-        "Worker 根据索引判断当前任务相关的 Skill，并使用 read 读取其 SKILL.md。Bot 派发相关任务时，将 Skill 路径交给 Worker。",
+        "Worker 根据索引判断当前任务相关的 Skill，并使用 read 读取其 SKILL.md 执行；Bot 派发相关任务时，将 Skill 路径交给 Worker。",
       ].join("\n");
     }),
   ];
