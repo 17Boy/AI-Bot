@@ -61,7 +61,7 @@ function sendFilesTool(host: CoreHost, botId: string): ToolRegistration {
   return defineTool({
     name: "send_files",
     description:
-      "把 Bot 目录内的文件作为附件发给用户：图片、视频、文档、.mmd 等图表源码等文件都走这里，一次可发多个，多张图片自动以图集展示；展示效果（界面、流程、渲染结果等）可发截图或录屏。paths 用相对 Bot 目录的路径（如 files/report.pdf）或 Bot 目录内的绝对路径；text 为随附件一起发出的说明。",
+      "把 Bot 目录内已有的文件作为附件发给用户（写好的 Markdown/报告、图片、视频、文档等；.mmd 图表源码也可发送），一次可发多个，多张图片自动以图集展示；展示效果（界面、流程、渲染结果等）可发截图或录屏。paths 用相对 Bot 目录的路径（如 files/report.pdf）或 Bot 目录内的绝对路径；text 为随附件一起发出的说明。",
     parameters: obj({ paths: arr(str()), text: opt(str()) }),
     execute: async (args) => {
       try {
@@ -80,7 +80,7 @@ function sendDocumentTool(host: CoreHost, botId: string): ToolRegistration {
   return defineTool({
     name: "send_document",
     description:
-      "向用户直接发送文档消息，正文用 Markdown，可用 mermaid 围栏嵌入流程图、思维导图等，支持多图与文字穿插（![说明](files/图.png)）。标题可选，无需文件。已有文件用 send_files；发后不重复正文。",
+      "向用户直接发送文档消息，正文用 Markdown，长篇分析、方案、报告优先用这里；可嵌标准 mermaid 围栏图（入口与图型选择见提示词），支持多图与文字穿插（![说明](files/图.png)，图片须在 Bot 目录 files/ 内）。标题可选，无需文件。已有文件用 send_files；用文档时聊天只留要点，不复述正文。",
     parameters: obj({ title: opt(str()), markdown: str() }),
     execute: async (args) => {
       try {
