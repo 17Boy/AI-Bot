@@ -83,12 +83,15 @@ export function ChatView() {
         <div className="jumpWrap">
           <button
             type="button"
-            className="ib jumpBottom"
+            className={bot.hasNewer ? "ib jumpBottom jumpLabel" : "ib jumpBottom"}
             title={bot.hasNewer ? "回到最新" : "回到底部"}
             aria-label={bot.hasNewer ? "回到最新" : "回到底部"}
             onClick={backToLatest}
           >
             <Icon name="arrow-down" />
+            {bot.hasNewer && bot.unseenMessages ? (
+              <span className="jumpLabelText">有新消息</span>
+            ) : null}
             {hasNew && <span className="jumpDot" aria-hidden="true" />}
           </button>
         </div>

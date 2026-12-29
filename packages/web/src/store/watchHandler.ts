@@ -69,8 +69,13 @@ const EVENT_APPLIERS: {
     const message = normalizeMessage(srv, event.message);
     // 新消息到达说明失败提示已不是最新：解除继续操作的在途锁
     if (!message.streaming && bot.continuingFailure) delete bot.continuingFailure;
-    // 正在看搜索跳转得到的旧窗口时，新消息不属于这个窗口，等回到最新时一并拉取
+    // 正在看搜索跳转得到的旧窗口时，新消息不属于这个窗口，等回到最新时一并拉取；
+    // 拦下的实时消息记一笔，界面据此提示「有新消息」，回到最新时用最新快照补齐
     if (bot.messagesLoaded && !bot.hasNewer) upsertMessage(bot, message);
+    else {
+      bot.unseenMessages = true;
+      bot.droppedLive = (bot.droppedLive ?? 0) + 1;
+    }
     // 流式占位可能被撤回，预览和未读等有可见结果再更新。
     if (message.streaming || isPeerBotMessage(message)) return;
     updateLastMessage(bot, message);
@@ -99,6 +104,11 @@ const EVENT_APPLIERS: {
     if (bot.continuingFailure) delete bot.continuingFailure;
     if (bot.messagesLoaded && !bot.hasNewer) upsertMessage(bot, message);
     if (isPeerBotMessage(message)) return;
+    // 同 message.append：历史窗口里拦下的最终回复也要留下痕迹，回到最新时补齐
+    if (!(bot.messagesLoaded && !bot.hasNewer)) {
+      bot.unseenMessages = true;
+      bot.droppedLive = (bot.droppedLive ?? 0) + 1;
+    }
     updateLastMessage(bot, message);
     const isCurrent = s.currentServerId === serverId && srv.active === event.botId;
     if (replaced && !isCurrent && message.role === "bot") bot.unread = true;

@@ -3136,6 +3136,29 @@ footer {
   background: color-mix(in srgb, var(--panel) 65%, var(--ink) 28%);
   transform: scale(0.94);
 }
+/* 历史窗口里有新消息时把浮动按钮展开成胶囊：只改宽高与内距，.jumpBottom 的其余外观不动 */
+.jumpBottom.jumpLabel {
+  width: auto;
+  height: 34px;
+  min-height: 34px;
+  border-radius: 999px;
+  padding: 0 12px 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.jumpLabelText {
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .jumpBottom.jumpLabel {
+    height: 38px;
+    min-height: 38px;
+    padding: 0 13px 0 10px;
+  }
+}
 /* 新消息小圆点：主题色 + 一圈描边把它从按钮背景上切出来 */
 .jumpDot {
   position: absolute;

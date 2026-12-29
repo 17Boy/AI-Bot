@@ -184,6 +184,8 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
   ): Promise<void> => {
     const key = windowKey(serverId, botId);
     const generation = beginWindowSwitch(key);
+    // 切窗期间到达的推送仍会被窗口门槛拦下（hasNewer 尚未清除），记下起点用于切完后补一次快照
+    const droppedBefore = findBot(get(), serverId, botId)?.droppedLive ?? 0;
     try {
       const page = await api.listMessages(serverRef(server), botId, {
         limit: MESSAGE_PAGE_SIZE,
@@ -197,10 +199,14 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
         b.hasNewer = false;
         b.messagesLoaded = true;
         b.loadingMore = false;
+        delete b.unseenMessages;
       });
     } finally {
       endWindowSwitch(key);
     }
+    // 切窗途中被拦下的实时消息没有随快照落进界面：再用一次最新快照补齐，避免「回复要等下一条才出现」
+    const droppedNow = findBot(get(), serverId, botId)?.droppedLive ?? 0;
+    if (droppedNow !== droppedBefore) void mergeLatest(serverId, botId);
   };
 
   const clearDraft = (serverId: string, botId: string, uploading: boolean) =>
@@ -234,6 +240,19 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       if (!b.draftQuote && snapshot.quote) b.draftQuote = snapshot.quote;
     });
 
+  /**
+   * 发送前先回到最新窗口：历史窗口（hasNewer）重拉最新一页，首屏尚未加载完成时等这一次加载。
+   * 发送必然要在最新窗口里呈现本人消息与回复，所以不跟用户当前的浏览位置走。
+   */
+  const returnToLatestWindow = (serverId: string, botId: string): Promise<unknown> => {
+    const located = locateBot(get(), botId);
+    if (!located) return Promise.resolve();
+    const bot = located.bot;
+    if (bot.hasNewer) return fetchLatest(located.server, serverId, botId).catch(() => undefined);
+    if (!bot.messagesLoaded) return get().loadMessages(botId).catch(() => undefined);
+    return Promise.resolve();
+  };
+
   const doSend = async () => {
     const state = get();
     const bot = currentBot(state);
@@ -248,6 +267,8 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     const quote = bot.draftQuote ?? null;
     if (!text && !files.length && !dirs.length) return;
     clearDraft(serverId, botId, files.length > 0);
+    // 切窗在发送的同时就开始，不让上传/请求把用户的可视结果一再推后
+    const returning = returnToLatestWindow(serverId, botId);
     try {
       const { inputs, optimistic } = await buildAttachments(
         server,
@@ -274,6 +295,8 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
         ...(quote ? { quote } : {}),
         attachments: optimistic.length ? optimistic : undefined,
       };
+      // 窗口已经回到最新后再插入本人消息：历史窗口里插不进去，会让人以为消息没发出去
+      await returning;
       set((s) => {
         const b = findBot(s, serverId, botId);
         if (b && b.messagesLoaded && !b.hasNewer) {
@@ -305,6 +328,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     const located = locateBot(get(), botId);
     if (!located) throw new Error("Bot 不存在");
     const { server, serverId } = located;
+    const returning = returnToLatestWindow(serverId, botId);
     const response = await api.sendMessage(serverRef(server), botId, {
       text,
       docQuote,
@@ -318,6 +342,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       text,
       docQuote,
     };
+    await returning;
     set((s) => {
       const b = findBot(s, serverId, botId);
       if (b && b.messagesLoaded && !b.hasNewer) {
@@ -351,6 +376,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     const located = locateBot(get(), botId);
     if (!located) throw new Error("Bot 不存在");
     const { server, serverId } = located;
+    const returning = returnToLatestWindow(serverId, botId);
     const { inputs, optimistic } = await buildAttachments(
       server,
       botId,
@@ -373,6 +399,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       ...(payload.notes.length ? { messageNotes: payload.notes } : {}),
       ...(optimistic.length ? { attachments: optimistic } : {}),
     };
+    await returning;
     set((s) => {
       const b = findBot(s, serverId, botId);
       if (b && b.messagesLoaded && !b.hasNewer) {
@@ -460,6 +487,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
             bot.messagesLoaded = true;
             bot.loadingMore = false;
             bot.loadingNewer = false;
+            delete bot.unseenMessages;
           });
         } catch (error) {
           fail(error);

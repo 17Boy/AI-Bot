@@ -133,6 +133,10 @@ export interface Bot extends Omit<BotSummary, "status" | "thinking"> {
   loadingNewer?: boolean;
   /** 搜索命中跳转的目标消息 id，滚动到并高亮后清除 */
   pendingJumpId?: string;
+  /** 历史窗口期间被窗口门槛拦下的实时消息：只做「有新消息」提示，不抢阅读位置 */
+  unseenMessages?: boolean;
+  /** 被拦下的实时消息计数：切窗期间有增长时，回到最新后再补一次最新快照，避免「回复下次发送才出现」 */
+  droppedLive?: number;
 
   defs: { rules?: string };
   providers: ProviderView[];
