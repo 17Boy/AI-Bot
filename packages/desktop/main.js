@@ -18,13 +18,15 @@ import {
 } from "./update-policy.js";
 import {
   POWER_DEFAULT_CONFIG,
+  isPowerAwakeReady,
+  isPowerLocalEvent,
   isPowerSnapshotIdle,
   normalizePowerConfig,
   powerPeriodFor,
   requiredIdleSeconds,
   validatePowerConfig,
 } from "./power-policy.js";
-import { performShutdownAction, POWER_REAL_ENV } from "./power-action.js";
+import { performShutdownAction } from "./power-action.js";
 
 const { autoUpdater } = electronUpdater;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,6 +71,7 @@ const POWER_STOPPED_VISIBLE_MS = 5_000;
 const POWER_WINDOW_READY_TIMEOUT_MS = 3_000;
 const POWER_HEARTBEAT_TIMEOUT_MS = 3_500;
 const POWER_SNAPSHOT_TIMEOUT_MS = 2_500;
+const POWER_COMMIT_GRACE_MS = 200;
 const dataDir = process.env.SBOT_DATA_DIR || path.join(app.getPath("userData"), "sbot-data");
 const desktopUpdateFile = path.join(dataDir, "desktop-update.json");
 const desktopPowerFile = path.join(dataDir, "desktop-power.json");
@@ -79,6 +82,9 @@ const powerTestCountdownMs = powerTestMode ? Math.max(1_000, Number(process.env.
 const powerTestIdleSeconds = powerTestMode && process.env.SBOT_POWER_TEST_IDLE_SEC !== undefined
   ? Math.max(0, Number(process.env.SBOT_POWER_TEST_IDLE_SEC) || 0)
   : null;
+const powerCommitGraceMs = powerTestMode && process.env.SBOT_POWER_TEST_COMMIT_GRACE_MS !== undefined
+  ? Math.max(0, Number(process.env.SBOT_POWER_TEST_COMMIT_GRACE_MS) || 0)
+  : POWER_COMMIT_GRACE_MS;
 
 let backendChild = null;
 let mainWindow = null;
@@ -113,6 +119,8 @@ let powerTickTimer = null;
 let powerTickRunning = false;
 let powerSnapshot = null;
 let powerSnapshotPending = null;
+let powerLocalServerId = "";
+let powerAwakeSinceMono = null;
 let powerStream = null;
 let powerStreamConnected = false;
 let powerStreamRetryTimer = null;
@@ -164,6 +172,12 @@ async function readHealth() {
 async function isHealthy() {
   const health = await readHealth();
   return health?.ok === true;
+}
+
+async function capturePowerLocalServerId() {
+  const health = await readHealth();
+  powerLocalServerId = health && typeof health.serverId === "string" ? health.serverId : "";
+  return powerLocalServerId;
 }
 
 function normalizePendingRecord(raw) {
@@ -312,6 +326,7 @@ function powerCountdownMs() {
 async function startBackend() {
   if (await isHealthy()) {
     backendDesktopToken = null;
+    await capturePowerLocalServerId();
     logDesktop("backend.already_running", { baseUrl, desktopBridge: false });
     return;
   }
@@ -363,7 +378,8 @@ async function startBackend() {
       throw new Error(`local backend exited early (code ${child.exitCode ?? child.signalCode})`);
     }
     if (await isHealthy()) {
-      logDesktop("backend.ready", { baseUrl });
+      await capturePowerLocalServerId();
+      logDesktop("backend.ready", { baseUrl, serverId: powerLocalServerId });
       return;
     }
     await new Promise((r) => setTimeout(r, HEALTH_POLL_MS));
@@ -376,6 +392,7 @@ function stopBackend() {
     logDesktop("backend.stop", { pid: backendChild.pid });
     backendChild.kill();
     backendDesktopToken = null;
+    powerLocalServerId = "";
   }
 }
 
@@ -807,6 +824,7 @@ async function desktopApiFetch(pathname, options = {}) {
     method: options.method || "GET",
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    cache: options.cache,
     signal: AbortSignal.timeout(options.timeoutMs || 3000),
   });
   const text = await res.text();
@@ -1199,6 +1217,14 @@ function stopPowerMonitor() {
 
 function connectPowerStream() {
   if (!powerConfig.enabled || !backendDesktopToken || powerStream) return;
+  if (!powerLocalServerId) {
+    // 没有本机 serverId 就无法区分远程事件，暂不订阅，等健康接口取到后再连。
+    void capturePowerLocalServerId().then((id) => {
+      if (id && !powerStream) connectPowerStream();
+    });
+    schedulePowerStreamRetry();
+    return;
+  }
   let socket;
   try {
     socket = new WebSocket(`ws://${host}:${port}/api/watch`, {
@@ -1224,6 +1250,8 @@ function connectPowerStream() {
     }
     if (!message || typeof message !== "object") return;
     if (message.type === "ping") return;
+    // 汇聚流同时包含远程后端事件；只有本机后端的事件能影响本机空闲判定。
+    if (!isPowerLocalEvent(message.serverId, powerLocalServerId)) return;
     if (!message.event) {
       if (message.type === "resync") powerOnBackendChange("resync");
       return;
@@ -1268,10 +1296,15 @@ function closePowerStream() {
   }
 }
 
-/** 后端任何一个事件都让当前轮失效；任务刚开始/刚结束的瞬时工作也能被序号变化捕获。 */
+/** 本机后端的任何一个事件都让当前轮失效；任务刚开始/刚结束的瞬时工作也能被序号变化捕获。 */
 function powerOnBackendEvent(event) {
   powerSnapshot = null;
-  if (powerRound && (powerRound.phase === "arming" || powerRound.phase === "counting")) {
+  powerSnapshotPending = null;
+  if (
+    powerRound &&
+    !powerShutdownCommitted &&
+    (powerRound.phase === "arming" || powerRound.phase === "counting" || powerRound.phase === "committing")
+  ) {
     logDesktop("power.backend_event", { type: typeof event?.type === "string" ? event.type : "", botId: event?.botId });
     abortPowerRound("backend_event", { showStopped: true });
   }
@@ -1279,10 +1312,12 @@ function powerOnBackendEvent(event) {
 
 function powerOnBackendChange(reason) {
   powerSnapshot = null;
+  powerSnapshotPending = null;
   if (powerRound) abortPowerRound(reason, { showStopped: false });
 }
 
 async function fetchPowerSnapshot() {
+  const requestedAtWall = Date.now();
   if (!backendDesktopToken) {
     if (!powerUnavailableLogged) {
       powerUnavailableLogged = true;
@@ -1292,8 +1327,12 @@ async function fetchPowerSnapshot() {
   }
   powerUnavailableLogged = false;
   try {
-    const data = await desktopApiFetch("/__desktop/power/idle", { timeoutMs: POWER_SNAPSHOT_TIMEOUT_MS });
-    return { data, atMono: performance.now(), atWall: Date.now() };
+    // 唯一时间戳参数 + no-store：确保到期复核拿到的是这一次新查询的结果。
+    const data = await desktopApiFetch(`/__desktop/power/idle?at=${requestedAtWall}`, {
+      timeoutMs: POWER_SNAPSHOT_TIMEOUT_MS,
+      cache: "no-store",
+    });
+    return { data, requestedAtWall, atMono: performance.now(), atWall: Date.now() };
   } catch (error) {
     logDesktop("power.snapshot_failed", { error: String(error?.stack || error) });
     return null;
@@ -1308,7 +1347,8 @@ async function refreshPowerSnapshot(force = false) {
   powerSnapshotPending = request;
   try {
     const result = await request;
-    if (result) powerSnapshot = result;
+    // 只接受最新一次请求的结果，避免事件后旧请求回填过期快照。
+    if (result && powerSnapshotPending === request) powerSnapshot = result;
     return result;
   } finally {
     if (powerSnapshotPending === request) powerSnapshotPending = null;
@@ -1451,6 +1491,10 @@ function powerTrackConditions({ allowCommitting = false } = {}) {
   if (isQuitting) return { ok: false, reason: "quitting" };
   const idle = powerIdleSeconds();
   if (idle < requiredIdleSeconds(powerConfig)) return { ok: false, reason: "user_active" };
+  // 唤醒/解锁后重新累计清醒空闲，不继承睡眠前或锁屏期间的计时。
+  if (!isPowerAwakeReady(performance.now(), powerAwakeSinceMono, requiredIdleSeconds(powerConfig))) {
+    return { ok: false, reason: "awake_warmup" };
+  }
   return { ok: true, period, idle };
 }
 
@@ -1505,35 +1549,55 @@ function tryStartPowerCountdown() {
   pushPowerState();
 }
 
-async function checkPowerSnapshotForRound(roundId, { commit = false } = {}) {
-  const snapshot = await refreshPowerSnapshot(true);
+async function checkPowerSnapshotForRound(roundId, { commit = false, sinceWall = 0 } = {}) {
+  // 提交时必须新发一次请求，不复用可能在提交前就发出的 in-flight/缓存快照。
+  const snapshot = commit ? await fetchPowerSnapshot() : await refreshPowerSnapshot(true);
+  if (commit) {
+    if (!snapshot) return { ok: false, reason: "snapshot_failed" };
+    if (snapshot.requestedAtWall < sinceWall) return { ok: false, reason: "snapshot_stale" };
+    powerSnapshotPending = null;
+    powerSnapshot = snapshot;
+  }
   if (!powerRound || powerRound.id !== roundId) return { ok: false, reason: "round_changed" };
   if (!snapshot) return { ok: false, reason: "snapshot_failed" };
   if (!isPowerSnapshotIdle(snapshot.data)) return { ok: false, reason: "task_active" };
   if (snapshot.data.generation !== powerRound.generation) return { ok: false, reason: "backend_changed" };
   if (snapshot.data.activitySeq !== powerRound.baseSeq) return { ok: false, reason: "activity_changed" };
-  return { ok: true };
+  return { ok: true, snapshotAtWall: snapshot.atWall };
 }
 
 async function commitPowerShutdown() {
   if (!powerRound || powerRound.phase !== "counting" || powerCommitInProgress || powerShutdownCommitted) return;
   const round = powerRound;
+  const commitStartedWall = Date.now();
   powerRound = { ...round, phase: "committing" };
   powerCommitInProgress = true;
   let failed = null;
   try {
-    const checked = await checkPowerSnapshotForRound(round.id, { commit: true });
+    // 给键鼠、取消与 watch 事件一个确定的处理窗口；期间任何一项都会先撤销本轮执行权。
+    await new Promise((resolve) => setTimeout(resolve, powerCommitGraceMs));
+    let checked = { ok: false, reason: "round_changed" };
+    if (powerRound && powerRound.id === round.id) {
+      checked = await checkPowerSnapshotForRound(round.id, { commit: true, sinceWall: commitStartedWall });
+    }
     if (!checked.ok) {
       failed = checked.reason;
     } else {
-      const tracked = powerTrackConditions({ allowCommitting: true });
-      if (!tracked.ok || tracked.period.key !== round.periodKey) failed = tracked.reason || "period_changed";
-      else if (!powerStreamConnected) failed = "stream_closed";
-      else if (!powerWindowHealthy()) failed = "window_unhealthy";
-      else if (powerIdleSeconds() < requiredIdleSeconds(powerConfig)) failed = "user_active";
-      else if (!powerSessionUnlocked()) failed = "locked_or_unknown";
-      else if (installInProgress) failed = "update_installing";
-      else if (isQuitting) failed = "quitting";
+      // 让已排队的事件回调先跑完，再同步复核；之后到动作之间不再有 await 之外的决策等待。
+      await new Promise((resolve) => setImmediate(resolve));
+      if (!powerRound || powerRound.id !== round.id) {
+        failed = "round_changed";
+      } else {
+        const tracked = powerTrackConditions({ allowCommitting: true });
+        if (!tracked.ok || tracked.period.key !== round.periodKey) failed = tracked.reason || "period_changed";
+        else if (!powerStreamConnected) failed = "stream_closed";
+        else if (!powerWindowHealthy()) failed = "window_unhealthy";
+        else if (powerIdleSeconds() < requiredIdleSeconds(powerConfig)) failed = "user_active";
+        else if (!isPowerAwakeReady(performance.now(), powerAwakeSinceMono, requiredIdleSeconds(powerConfig))) failed = "awake_warmup";
+        else if (!powerSessionUnlocked()) failed = "locked_or_unknown";
+        else if (installInProgress) failed = "update_installing";
+        else if (isQuitting) failed = "quitting";
+      }
     }
     if (!failed) {
       // 提交前先锁存本时段已尝试，失败、受阻或结果未知都不自动重发。
@@ -1555,7 +1619,8 @@ async function commitPowerShutdown() {
     closePowerWindow();
     logDesktop("power.shutdown_commit", {
       periodKey: round.periodKey,
-      allowReal: process.env[POWER_REAL_ENV] === "1",
+      snapshotAtWall: checked.snapshotAtWall,
+      commitStartedWall,
       packaged: app.isPackaged,
       test: testMode,
     });
@@ -1563,7 +1628,6 @@ async function commitPowerShutdown() {
       platform: process.platform,
       packaged: app.isPackaged,
       testMode,
-      allowReal: process.env[POWER_REAL_ENV] === "1",
       dataDir,
       periodKey: round.periodKey,
     });
@@ -2313,12 +2377,14 @@ if (!gotLock) {
       powerMonitor.on("unlock-screen", () => {
         powerLastTickMono = performance.now();
         powerLastTickWall = Date.now();
+        powerAwakeSinceMono = performance.now();
         powerSnapshot = null;
         powerOnBackendChange("unlock_screen");
       });
       powerMonitor.on("resume", () => {
         powerLastTickMono = performance.now();
         powerLastTickWall = Date.now();
+        powerAwakeSinceMono = performance.now();
         powerSnapshot = null;
         powerOnBackendChange("resume");
       });

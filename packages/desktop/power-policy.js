@@ -147,3 +147,16 @@ export function isPowerSnapshotIdle(snapshot) {
 }
 
 export { MAX_IDLE_MINUTES, MIN_IDLE_MINUTES };
+
+/** 汇聚事件是否属于本机后端；带 serverId 的远程事件一律不参与本机空闲判定。 */
+export function isPowerLocalEvent(serverId, localServerId) {
+  if (serverId === undefined || serverId === null || serverId === "") return true;
+  if (typeof serverId !== "string" || typeof localServerId !== "string" || !localServerId) return false;
+  return serverId === localServerId;
+}
+
+/** 唤醒/解锁后是否已重新累计满清醒空闲时长；null 表示尚未发生唤醒，不做额外等待。 */
+export function isPowerAwakeReady(nowMono, awakeSinceMono, requiredSeconds) {
+  if (awakeSinceMono === null || awakeSinceMono === undefined) return true;
+  return typeof awakeSinceMono === "number" && nowMono - awakeSinceMono >= requiredSeconds * 1000;
+}

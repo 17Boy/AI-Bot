@@ -4,11 +4,10 @@ import path from "node:path";
 
 /**
  * 唯一的系统关机动作出口。
- * 真实调用必须同时满足：Windows、打包态、非测试模式、显式 SBOT_POWER_ALLOW_REAL=1。
- * 其余情况只写 dry-run 记录，绝不注册系统关机计划、不调用 shell、不预先退出应用。
+ * 正式安装版（Windows 打包态）且非测试模式时，用户显式启用即可真实执行；
+ * 开发态、测试模式及其它平台一律只写 dry-run 记录。
+ * 绝不注册系统关机计划、不调用 shell、不预先退出应用。
  */
-
-export const POWER_REAL_ENV = "SBOT_POWER_ALLOW_REAL";
 
 export function resolveShutdownExe(env = process.env) {
   const root = env.SystemRoot || env.windir || "";
@@ -23,8 +22,8 @@ export function resolveShutdownExe(env = process.env) {
   }
 }
 
-export function realShutdownAllowed({ platform, packaged, testMode, allowReal }) {
-  return platform === "win32" && packaged === true && testMode !== true && allowReal === true;
+export function realShutdownAllowed({ platform, packaged, testMode }) {
+  return platform === "win32" && packaged === true && testMode !== true;
 }
 
 function writeDryRunRecord({ dataDir, periodKey, reason }) {
@@ -56,17 +55,16 @@ export function performShutdownAction({
   platform,
   packaged,
   testMode,
-  allowReal,
   dataDir,
   periodKey,
   env = process.env,
 }) {
-  const allowed = realShutdownAllowed({ platform, packaged, testMode, allowReal });
+  const allowed = realShutdownAllowed({ platform, packaged, testMode });
   if (!allowed) {
     writeDryRunRecord({
       dataDir,
       periodKey,
-      reason: `dry_run:${platform}:packaged=${packaged === true}:test=${testMode === true}:allowReal=${allowReal === true}`,
+      reason: `dry_run:${platform}:packaged=${packaged === true}:test=${testMode === true}`,
     });
     return Promise.resolve({ ok: true, dryRun: true, code: 0, message: "" });
   }
