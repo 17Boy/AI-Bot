@@ -10,6 +10,7 @@ import {
   removeProviderFromBot,
   updateLastMessage,
   upsertMessage,
+  upsertOwnMessage,
 } from "./helpers";
 import { applyBotOrder, removeBotFromServer } from "./serverState";
 import { notifyBotMessage } from "../lib/notify";
@@ -71,8 +72,10 @@ const EVENT_APPLIERS: {
     if (!message.streaming && bot.continuingFailure) delete bot.continuingFailure;
     // 正在看搜索跳转得到的旧窗口时，新消息不属于这个窗口，等回到最新时一并拉取；
     // 拦下的实时消息记一笔，界面据此提示「有新消息」，回到最新时用最新快照补齐
-    if (bot.messagesLoaded && !bot.hasNewer) upsertMessage(bot, message);
-    else {
+    if (bot.messagesLoaded && !bot.hasNewer) {
+      if (!message.streaming && message.role === "user") upsertOwnMessage(bot, message);
+      else upsertMessage(bot, message);
+    } else {
       bot.unseenMessages = true;
       bot.droppedLive = (bot.droppedLive ?? 0) + 1;
     }
@@ -97,12 +100,20 @@ const EVENT_APPLIERS: {
     const cleared =
       message.role === "bot" && message.kind === "message" && !message.text.trim() && !message.attachments?.length;
     const replaced = event.messageId !== message.id;
+    // 流式占位换正式 id：沿用占位原位置，回复不因换 id 在列表里跳位
+    const placeholderAt = replaced ? bot.messages.findIndex((m) => m.id === event.messageId) : -1;
     if (cleared || replaced) {
       bot.messages = bot.messages.filter((m) => m.id !== event.messageId);
     }
     if (cleared) return;
     if (bot.continuingFailure) delete bot.continuingFailure;
-    if (bot.messagesLoaded && !bot.hasNewer) upsertMessage(bot, message);
+    if (bot.messagesLoaded && !bot.hasNewer) {
+      if (placeholderAt >= 0 && !bot.messages.some((m) => m.id === message.id)) {
+        bot.messages.splice(Math.min(placeholderAt, bot.messages.length), 0, message);
+      } else {
+        upsertMessage(bot, message);
+      }
+    }
     if (isPeerBotMessage(message)) return;
     // 同 message.append：历史窗口里拦下的最终回复也要留下痕迹，回到最新时补齐
     if (!(bot.messagesLoaded && !bot.hasNewer)) {

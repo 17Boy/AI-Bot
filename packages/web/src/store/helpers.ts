@@ -129,18 +129,28 @@ export function normalizeMessage(
 }
 
 /**
- * 按 id 写入消息并保持时间顺序：新消息插到时间正确的位置，历史快照合并后不会把新消息挤到末尾。
- * 同一毫秒的消息按插入先后稳定排序，流式占位与最终消息因此不会互换。
+ * 按 id 写入消息：已存在就原地替换（位置不变），不存在只追加到末尾。
+ * 顺序以服务器列表与到达顺序为准，不按 time 重排：排队消息的回复 time 可能早于其后发送的本人消息，
+ * 按 time 排序会让同一条消息在快照与实时事件之间来回跳位。
  */
 export function upsertMessage(bot: Bot, message: MessageView): void {
   const index = bot.messages.findIndex((m) => m.id === message.id);
-  if (index >= 0) {
-    bot.messages[index] = message;
+  if (index >= 0) bot.messages[index] = message;
+  else bot.messages.push(message);
+}
+
+/**
+ * 写入本人新消息：排在进行中的流式占位之前，保持「本人消息在前、回复在后」的服务器顺序，
+ * 避免快照合并时回复相对这条消息换位。
+ */
+export function upsertOwnMessage(bot: Bot, message: MessageView): void {
+  if (bot.messages.some((m) => m.id === message.id)) {
+    upsertMessage(bot, message);
     return;
   }
-  let at = bot.messages.length;
-  while (at > 0 && bot.messages[at - 1].time > message.time) at--;
-  bot.messages.splice(at, 0, message);
+  const streamAt = bot.messages.findIndex((m) => m.streaming);
+  if (streamAt >= 0) bot.messages.splice(streamAt, 0, message);
+  else bot.messages.push(message);
 }
 
 export function updateLastMessage(bot: Bot, message: MessageView): void {

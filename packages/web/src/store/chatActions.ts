@@ -13,6 +13,7 @@ import {
   toastError,
   updateLastMessage,
   upsertMessage,
+  upsertOwnMessage,
 } from "./helpers";
 import * as api from "../api/client";
 import { fileKind, kindFromName, uid } from "../lib/utils";
@@ -46,10 +47,20 @@ const endWindowSwitch = (key: string) => {
   if (left > 0) windowSwitches.set(key, left);
   else windowSwitches.delete(key);
 };
-/** 重拉快照时带走本地的流式占位：只有 Bot 仍在运行时才算活跃，漏掉 done 的旧占位不再常驻 */
-function keepStreaming(bot: Bot, items: MessageView[]): MessageView[] {
-  if (bot.status !== "running") return [];
-  return bot.messages.filter((m) => m.streaming && !items.some((item) => item.id === m.id));
+/**
+ * 快照按服务器顺序整体覆盖时，保留快照之外本地更新的消息：已乐观插入但快照未包含的本人消息、
+ * 仍在运行的流式占位（漏掉 done 的旧占位不再常驻），按当前相对顺序接在快照末尾。
+ * 比快照首条更早的本地消息是已加载的更早历史或旧窗口残留，不随最新快照保留。
+ */
+function localTail(bot: Bot, items: MessageView[]): MessageView[] {
+  const known = new Set(items.map((m) => m.id));
+  const first = items[0];
+  return bot.messages.filter(
+    (m) =>
+      !known.has(m.id) &&
+      (!m.streaming || bot.status === "running") &&
+      (!first || m.time >= first.time),
+  );
 }
 
 export async function buildAttachments(
@@ -166,11 +177,16 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
         if (!bot || !bot.messagesLoaded || bot.hasNewer) return;
         // 期间已切到别的窗口：快照属于旧窗口，不再合并
         if (windowGeneration(key) !== generation) return;
-        // 已加载的更早消息按 id 保留，快照只用来补齐与更新，不重排本地已有顺序
+        // 快照顺序即服务器顺序；快照外的本地消息：比快照更早的（已加载的更早历史）放前面，
+        // 更新的（乐观消息、流式占位）接末尾
         const known = new Set(latest.map((m) => m.id));
+        const first = latest[0];
         const local = bot.messages.filter((m) => !known.has(m.id));
-        bot.messages = local;
-        for (const m of latest) upsertMessage(bot, m);
+        const older = local.filter((m) => !!first && m.time < first.time);
+        const newer = local.filter(
+          (m) => (!first || m.time >= first.time) && (!m.streaming || bot.status === "running"),
+        );
+        bot.messages = [...older, ...latest, ...newer];
       });
     } catch {
       // 静默失败：watch 事件或下次加载会补齐
@@ -195,7 +211,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       set((s) => {
         const b = findBot(s, serverId, botId);
         if (!b || windowGeneration(key) !== generation) return;
-        b.messages = [...items, ...keepStreaming(b, items)];
+        b.messages = [...items, ...localTail(b, items)];
         b.hasMore = page.hasMore;
         b.hasNewer = false;
         b.messagesLoaded = true;
@@ -324,7 +340,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
       set((s) => {
         const b = findBot(s, serverId, botId);
         if (b && b.messagesLoaded && !b.hasNewer) {
-          upsertMessage(b, message);
+          upsertOwnMessage(b, message);
           updateLastMessage(b, message);
         }
       });
@@ -371,7 +387,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     set((s) => {
       const b = findBot(s, serverId, botId);
       if (b && b.messagesLoaded && !b.hasNewer) {
-        upsertMessage(b, message);
+        upsertOwnMessage(b, message);
         updateLastMessage(b, message);
       }
     });
@@ -428,7 +444,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
     set((s) => {
       const b = findBot(s, serverId, botId);
       if (b && b.messagesLoaded && !b.hasNewer) {
-        upsertMessage(b, message);
+        upsertOwnMessage(b, message);
         updateLastMessage(b, message);
       }
     });
@@ -539,7 +555,7 @@ export function createChatActions(set: StoreSet, get: StoreGet) {
           set((s) => {
             const bot = findBot(s, serverId, botId);
             if (!bot || windowGeneration(key) !== generation) return;
-            bot.messages = [...items, ...keepStreaming(bot, items)];
+            bot.messages = [...items, ...localTail(bot, items)];
             bot.hasMore = page.hasMore;
             bot.hasNewer = false;
             bot.messagesLoaded = true;
