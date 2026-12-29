@@ -1,5 +1,6 @@
 /** BotCoreService：对 backend 的 SbotService 门面，实现细节按域位于 ./core/ */
 import type { BotRuntime } from "@sbot/runtime";
+import { randomUUID } from "node:crypto";
 import type {
   AnswerQuestionRequest,
   Attachment,
@@ -44,6 +45,7 @@ import { decodeSchedulerPayload } from "./core/messages.ts";
 
 export class BotCoreService implements SbotService, CoreHost, TaskHost {
   private readonly core: Core;
+  private readonly powerGeneration = randomUUID();
 
   constructor(options: SbotServiceOptions) {
     this.core = createCore(options);
@@ -107,6 +109,80 @@ export class BotCoreService implements SbotService, CoreHost, TaskHost {
       (bot) => !bot.rootBusy && bot.runningWorkers === 0 && !bot.compactionActive && bot.schedulerPending === 0,
     );
     return { idle, bots };
+  }
+
+  async getPowerActivity() {
+    const now = Date.now();
+    const bots: Array<{
+      botId: string;
+      rootBusy: boolean;
+      queuedSubmissions: number;
+      runningWorkers: number;
+      activeTasks: number;
+      compactionActive: boolean;
+      schedulerPending: number;
+      routineDue: number;
+      error?: string;
+    }> = [];
+    for (const botId of this.core.allBotIds()) {
+      try {
+        const stored = this.core.readBotOrNull(botId) as unknown as {
+          archivedAt?: string | null;
+          routines?: Array<{ enabled?: boolean; nextRun?: string }>;
+        } | null;
+        if (stored?.archivedAt) {
+          bots.push({
+            botId,
+            rootBusy: false,
+            queuedSubmissions: 0,
+            runningWorkers: 0,
+            activeTasks: 0,
+            compactionActive: false,
+            schedulerPending: 0,
+            routineDue: 0,
+          });
+          continue;
+        }
+        if (!this.core.handles.has(botId)) throw new Error("bot_not_open");
+        const activity = await Promise.race([
+          this.core.runtimeOf(botId).getPowerActivity(),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("power_activity_timeout")), 3000)),
+        ]);
+        const schedulerPending = this.core
+          .listMatterEvents(botId)
+          .filter((event) => event?.handledStatus === "pending" && typeof event.source === "string" && decodeSchedulerPayload(event.source)).length;
+        const routineDue = (stored?.routines ?? []).filter((routine) => {
+          if (routine.enabled !== true || typeof routine.nextRun !== "string") return false;
+          const at = Date.parse(routine.nextRun);
+          return Number.isFinite(at) && at <= now;
+        }).length;
+        bots.push({ botId, ...activity, schedulerPending, routineDue });
+      } catch (error) {
+        bots.push({
+          botId,
+          rootBusy: true,
+          queuedSubmissions: -1,
+          runningWorkers: -1,
+          activeTasks: -1,
+          compactionActive: true,
+          schedulerPending: -1,
+          routineDue: -1,
+          error: String(error instanceof Error ? error.message : error),
+        });
+      }
+    }
+    const idle = bots.every(
+      (bot) =>
+        !bot.error &&
+        !bot.rootBusy &&
+        bot.queuedSubmissions === 0 &&
+        bot.runningWorkers === 0 &&
+        bot.activeTasks === 0 &&
+        !bot.compactionActive &&
+        bot.schedulerPending === 0 &&
+        bot.routineDue === 0,
+    );
+    return { idle, generation: this.powerGeneration, activitySeq: this.core.bus.currentSeq(), bots };
   }
 
   listBots(includeArchived = false): BotSummary[] {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../../store/appStore";
 import { allBots } from "../../lib/inherit";
 import { requestDesktopPermission } from "../../lib/notify";
-import type { DesktopUpdateConfig, FrpState, SelectOption, ThemeMode } from "../../types";
+import type { DesktopPowerConfig, DesktopUpdateConfig, FrpState, SelectOption, ThemeMode } from "../../types";
 import type { AuthStatus } from "@sbot/protocol";
 import { fetchAuthStatus, logoutCurrentSession } from "../auth/gateState";
 import { Icon, type IconName } from "../../components/Icon";
@@ -35,6 +35,7 @@ export function GeneralPage() {
   const prefs = store.settings;
   const [launchAvailable, setLaunchAvailable] = useState(false);
   const [updateConfig, setUpdateConfig] = useState<DesktopUpdateConfig | null>(null);
+  const [powerConfig, setPowerConfig] = useState<DesktopPowerConfig | null>(null);
   const startupOptions: SelectOption[] = [
     ["", "上次使用的 Bot"],
     ...allBots(store).map((b) => [b.id, b.name] as SelectOption),
@@ -60,6 +61,78 @@ export function GeneralPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const bridge = window.sbotDesktop;
+    if (!bridge?.powerGetConfig) return;
+    let active = true;
+    void bridge.powerGetConfig().then((result) => {
+      if (active && result?.ok && result.config) setPowerConfig(result.config);
+    }).catch(() => {});
+    const offConfig = bridge.onPowerConfigChanged?.((config) => {
+      if (active) setPowerConfig(config);
+    });
+    const offMessage = bridge.onPowerMessage?.((payload) => {
+      if (active && payload?.message) useAppStore.getState().showToast(payload.message);
+    });
+    return () => {
+      active = false;
+      offConfig?.();
+      offMessage?.();
+    };
+  }, []);
+
+  const savePower = async (next: DesktopPowerConfig, confirmed = false) => {
+    const bridge = window.sbotDesktop;
+    if (!bridge?.powerSetConfig) return;
+    setPowerConfig(next);
+    const result = await bridge.powerSetConfig({ config: next, confirmed });
+    if (result?.ok && result.config) {
+      setPowerConfig(result.config);
+    } else {
+      useAppStore.getState().showToast(result?.message || "无法修改空闲关机设置");
+      void bridge.powerGetConfig?.().then((fresh) => {
+        if (fresh?.ok && fresh.config) setPowerConfig(fresh.config);
+      }).catch(() => {});
+    }
+  };
+
+  const togglePower = (checked: boolean) => {
+    if (!powerConfig) return;
+    if (!checked) {
+      void savePower({ ...powerConfig, enabled: false });
+      return;
+    }
+    store.openModal({
+      kind: "confirm",
+      title: "启用空闲关机",
+      text: `在 ${powerConfig.start}–${powerConfig.end} 时段内，键鼠连续空闲 ${powerConfig.idleMinutes} 分钟且所有 Bot/Worker 无任务时，本机将自动关机。`,
+      label: "启用",
+      reversible: true,
+      action: async () => {
+        await savePower({ ...powerConfig, enabled: true }, true);
+      },
+    });
+  };
+
+  const changePowerTime = (field: "start" | "end", value: string) => {
+    if (!powerConfig) return;
+    const next = { ...powerConfig, [field]: value };
+    setPowerConfig(next);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return;
+    const other = field === "start" ? next.end : next.start;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(other)) return;
+    void savePower(next);
+  };
+
+  const changePowerIdle = (value: string) => {
+    if (!powerConfig) return;
+    const minutes = Number(value);
+    const next = { ...powerConfig, idleMinutes: minutes };
+    setPowerConfig(next);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) return;
+    void savePower(next);
+  };
 
   const toggleAutoUpdate = async (checked: boolean) => {
     const bridge = window.sbotDesktop;
@@ -100,6 +173,63 @@ export function GeneralPage() {
               prefKey="minimize"
               checked={prefs.minimize}
             />
+          </SettingGroup>
+        </>
+      ) : null}
+      {powerConfig ? (
+        <>
+          <h4>空闲关机</h4>
+          <SettingGroup>
+            <label className="settingRow">
+              <span className="grow">启用空闲关机</span>
+              <input
+                className="switch"
+                type="checkbox"
+                name="idleShutdown"
+                checked={powerConfig.enabled}
+                onChange={(e) => togglePower(e.target.checked)}
+              />
+            </label>
+            {powerConfig.supported === false ? (
+              <SettingRow label="当前系统">
+                <span className="muted">仅 Windows 桌面客户端支持</span>
+              </SettingRow>
+            ) : null}
+            {powerConfig.backendAvailable === false ? (
+              <SettingRow label="本机后端">
+                <span className="muted">需由桌面客户端启动本机后端</span>
+              </SettingRow>
+            ) : null}
+            <SettingRow label="生效时段">
+              <div className="powerTimeField">
+                <input
+                  type="time"
+                  aria-label="开始时间"
+                  value={powerConfig.start}
+                  onChange={(e) => changePowerTime("start", e.target.value)}
+                />
+                <span>–</span>
+                <input
+                  type="time"
+                  aria-label="结束时间"
+                  value={powerConfig.end}
+                  onChange={(e) => changePowerTime("end", e.target.value)}
+                />
+              </div>
+            </SettingRow>
+            <SettingRow label="键鼠连续空闲">
+              <div className="powerNumberField">
+                <input
+                  type="number"
+                  aria-label="空闲分钟"
+                  min={1}
+                  max={1440}
+                  value={powerConfig.idleMinutes}
+                  onChange={(e) => changePowerIdle(e.target.value)}
+                />
+                <span>分钟</span>
+              </div>
+            </SettingRow>
           </SettingGroup>
         </>
       ) : null}

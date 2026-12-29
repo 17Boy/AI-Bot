@@ -25,7 +25,11 @@
       "update.html",
       "update.css",
       "update.js",
-      "icon.webp"
+      "icon.webp",
+      "countdown.html",
+      "countdown.css",
+      "countdown.js",
+      "preload-power.cjs"
     ],
     "extraResources": [
       {

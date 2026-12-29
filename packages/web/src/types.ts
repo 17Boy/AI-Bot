@@ -283,6 +283,24 @@ export interface DesktopUpdateCommandResult {
   message?: string;
 }
 
+export interface DesktopPowerConfig {
+  enabled: boolean;
+  start: string;
+  end: string;
+  idleMinutes: number;
+  skippedPeriod?: string;
+  attemptedPeriod?: string;
+  supported?: boolean;
+  backendAvailable?: boolean;
+}
+
+export interface DesktopPowerConfigResult {
+  ok: boolean;
+  config?: DesktopPowerConfig;
+  code?: string;
+  message?: string;
+}
+
 export interface DesktopUpdateResult {
   requestId: string;
   fromVersion: string;
@@ -327,6 +345,10 @@ export interface DesktopBridge {
   onUpdateResult?: (callback: (result: DesktopUpdateResult) => void) => (() => void) | void;
   onDraftStateQuery?: (callback: (queryId: number) => void) => (() => void) | void;
   replyDraftState?: (queryId: number, state: { hasDraft: boolean }) => void;
+  powerGetConfig?: () => Promise<DesktopPowerConfigResult>;
+  powerSetConfig?: (payload: { config: DesktopPowerConfig; confirmed?: boolean }) => Promise<DesktopPowerConfigResult>;
+  onPowerConfigChanged?: (callback: (config: DesktopPowerConfig) => void) => (() => void) | void;
+  onPowerMessage?: (callback: (payload: { message?: string }) => void) => (() => void) | void;
   /** 访问密码只经主进程与本机后端的私有令牌通道管理，不向渲染层暴露该令牌 */
   authGetStatus?: () => Promise<{ ok: boolean; status?: AuthStatus; code?: string; message?: string }>;
   authSetPassword?: (password: string) => Promise<{ ok: boolean; status?: AuthStatus; code?: string; message?: string }>;

@@ -158,6 +158,17 @@ export interface DesktopActivity {
   compactionActive: boolean;
 }
 
+/** 空闲关机用的活动快照：在 DesktopActivity 上补在途已受理工作、非终态后台任务等真实待执行项 */
+export interface PowerActivity {
+  rootBusy: boolean;
+  /** 已受理但尚未进入运行的输入（queued input），含 Worker 会话 */
+  queuedSubmissions: number;
+  runningWorkers: number;
+  /** pending/running/completing 的后台任务；sleeping/waiting 不计入 */
+  activeTasks: number;
+  compactionActive: boolean;
+}
+
 export interface BotInputDraft {
   text: string;
   attachments?: Attachment[];
@@ -331,6 +342,10 @@ export interface BotRuntime {
    * 不把已 park、等待用户或休眠的 Worker 当作忙碌。读取失败抛错（调用方按忙碌处理）。
    */
   getDesktopActivity(): Promise<DesktopActivity>;
+  /**
+   * 空闲关机用的只读活动快照：区分真正待执行的工作；读取失败抛错（调用方按忙碌处理）。
+   */
+  getPowerActivity(): Promise<PowerActivity>;
 
   // ---- Worker ----
   createWorker(input: {

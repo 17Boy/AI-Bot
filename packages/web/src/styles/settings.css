@@ -599,3 +599,51 @@ body {
 .settingRow input.switch {
   flex: none;
 }
+
+.powerTimeField,
+.powerNumberField {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.powerTimeField > span,
+.powerNumberField > span {
+  flex: none;
+  white-space: nowrap;
+}
+
+.powerTimeField input,
+.powerNumberField input {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.powerTimeField input {
+  width: 116px;
+}
+
+.powerNumberField input {
+  width: 72px;
+  text-align: right;
+}
+
+@media (max-width: 720px) {
+  .powerTimeField input {
+    width: 104px;
+  }
+  .powerNumberField input {
+    width: 64px;
+  }
+}

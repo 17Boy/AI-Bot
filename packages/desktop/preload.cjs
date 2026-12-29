@@ -67,4 +67,16 @@ contextBridge.exposeInMainWorld("sbotDesktop", {
   authSetPassword: (password) => ipcRenderer.invoke("auth:set-password", password),
   authClearPassword: () => ipcRenderer.invoke("auth:clear-password"),
   authCreateMachineToken: (label) => ipcRenderer.invoke("auth:create-machine-token", label),
+  powerGetConfig: () => ipcRenderer.invoke("power:get-config"),
+  powerSetConfig: (payload) => ipcRenderer.invoke("power:set-config", payload),
+  onPowerConfigChanged: (callback) => {
+    const listener = (_event, config) => callback(config);
+    ipcRenderer.on("power:config-changed", listener);
+    return () => ipcRenderer.removeListener("power:config-changed", listener);
+  },
+  onPowerMessage: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("power:message", listener);
+    return () => ipcRenderer.removeListener("power:message", listener);
+  },
 });

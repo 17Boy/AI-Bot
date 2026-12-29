@@ -1395,6 +1395,28 @@ export class Runtime implements BotRuntime {
     return { rootBusy, runningWorkers, compactionActive: Boolean(compaction.active) };
   }
 
+  async getPowerActivity(): Promise<import("./types.ts").PowerActivity> {
+    const harness = this.requireHarness();
+    const root = this.requireRoot();
+    const rootLive = await harness.snapshot(LiveDoc, root.id, ROOT);
+    const rootBusy = this.busy || !!rootLive?.run || !!rootLive?.generation;
+    const workers = await this.directory.list();
+    const runningWorkers = workers.filter((worker) => worker.status === "running").length;
+    const compaction = await this.compaction.status();
+    const inspection = await harness.inspect(ROOT);
+    // 已受理但尚未进入运行的输入是真实待执行工作；被动写入不算。
+    const queuedSubmissions = inspection.submissions.filter(
+      (sub) => sub.status === "queued" && sub.type !== "write",
+    ).length;
+    // sleeping/waiting 的 park 任务（含等待回答、等待信号、未来定时）不单独阻断；
+    // pending/running/completing 仍在执行或即将执行。
+    const activeTasks = inspection.tasks.filter((item) => {
+      const kind = item.state.kind;
+      return kind === "pending" || kind === "running" || kind === "completing";
+    }).length;
+    return { rootBusy, queuedSubmissions, runningWorkers, activeTasks, compactionActive: Boolean(compaction.active) };
+  }
+
   private pruneAnchorWorkers(): void {
     const live = new Set<string>();
     for (const node of Object.values(this.graph.tasks)) {

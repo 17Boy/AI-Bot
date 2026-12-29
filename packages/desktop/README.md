@@ -39,6 +39,8 @@ npm run desktop:build
 - `preload.cjs`：暴露 `window.sbotDesktop`：`platform`、`customTitlebar`、窗口控制（`minimize` / `toggleMaximize` / `close` / `isMaximized` / `onMaximizedChange`）、`getPathForFile(file)`、`inspectPath(path)`（经 `file:inspect-path` IPC 用 `localPath.js` 校验本机路径是否目录）、`showItemInFolder(path)`、下载偏好与目录选择、通知、更新桥（`updateGetState` / `updateShow` / `onUpdateStatus` / `updateGetConfig` / `updateSetConfig` / `updateCommand` / `onUpdateCommandResult` / `onUpdateResult` / `onDraftStateQuery` / `replyDraftState`）等。
 - `localPath.js`：本机路径校验（`fs.statSync`），返回 `{ isDirectory, path, name }` 或 `null`，供拖放目录识别使用。
 - `preload-update.cjs`：向更新窗口暴露 `window.sbotUpdate`（`getState` / `onStatus` / `action` / `openLatest` / `openExternal` / `close`）。
+- `power-policy.js` / `power-action.js`：空闲关机的时段/配置/活动快照纯策略与唯一系统动作出口（非正式授权只写 dry-run）。
+- `preload-power.cjs` / `countdown.html` / `countdown.css` / `countdown.js`：独立置顶倒计时窗口的桥与界面。
 - `update.html` / `update.css` / `update.js`：更新窗口三态版式与更新说明区域，由主进程 IPC 驱动；截图预览 `npx electron packages/desktop/capture-update.js` 输出到 `.tmp/desktop/update-<state>-<theme>.png`。
 - `scripts/prepare.mjs`：打包前 esbuild 产物准备。
 - `build/icon.ico`、`build/icon.png`、`icon.webp`：安装包/窗口图标。
@@ -56,6 +58,14 @@ npm run desktop:build
 - 更新源为公开的 `github.com/fukcrz/sbot` Release（`publish` 配置在 `package.json` 的 `build` 字段）；应用版本取 `packages/desktop/package.json` 的 `version`；发版用 `npm run release:prepare -- <x.y.z> [push]`，GitHub Actions 自动构建并上传安装包与 `latest.yml`。
 - 发版说明由 `scripts/release-notes.mjs` 按上一标签到当前提交的非 `chore`/`docs`/`test`/`style`/`build`/`ci` 提交标题生成，写入 GitHub Release body，客户端更新窗口直接展示该内容。
 - 首次启用：旧版本不含本功能，需先人工安装包含本功能的新版本，再在本机设置「更新」区开启「空闲时自动安装更新」（默认关，非安装版显示「仅安装版支持」）；之后版本自动更新，或在本机会话输入 `/update-restart`。
+
+## 空闲关机
+
+- 设置 → 常规 → 空闲关机，默认关；可设本地生效时段（`end < start` 跨午夜）与键鼠连续空闲分钟数。配置存 `desktop-power.json`，仅可信主窗口主 frame 可读，写入要求窗口聚焦 + 最近 5 秒本机输入，首次启用需确认影响整机。
+- 任务判定走独立只读 `GET /__desktop/power/idle`（未归档 Bot 的根会话、已受理未运行输入、运行中 Worker、执行中后台任务、压缩、待投递调度、已到点 Routine；等待回答/休眠/未来排程/草稿不阻断），查询失败按忙。
+- 倒计时窗口独立、无父窗口、普通置顶、不抢焦点、保留任务栏入口，主窗口最小化也显示。渲染可见后完整 60 秒；键鼠输入或后端任务事件立即撤销并按原位「已中止」显示「跳过本时段」5 秒（移动续期、悬停不收起）；手动跳过只压制当前时段并跨重启保留。
+- 锁屏/挂起/会话切换/计时断档撤销；到期先复核任务、时段、锁态、输入、窗口、更新与退出状态，再提交。更新安装与关机共用互斥，任一进入准备即拒绝另一条路径。
+- 唯一动作出口 `power-action.js` 仅在 Windows 打包态、非测试、显式 `SBOT_POWER_ALLOW_REAL=1` 时调用系统绝对路径 `shutdown.exe /s /t 0`（无 `/f`、不提权、不预先退出），失败/未知不自动重发。开发与验证全程只写 `power-actions.jsonl` dry-run，不注册系统计划任务或关机注册表。
 
 ## 界面桥接
 

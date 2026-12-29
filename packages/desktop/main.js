@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ClipboardItem, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, session, shell } from "electron";
+import { app, BrowserWindow, ClipboardItem, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell } from "electron";
+import WebSocket from "ws";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -15,6 +16,15 @@ import {
   updaterCacheDirFor,
   validateReadyUpdateMetadata,
 } from "./update-policy.js";
+import {
+  POWER_DEFAULT_CONFIG,
+  isPowerSnapshotIdle,
+  normalizePowerConfig,
+  powerPeriodFor,
+  requiredIdleSeconds,
+  validatePowerConfig,
+} from "./power-policy.js";
+import { performShutdownAction, POWER_REAL_ENV } from "./power-action.js";
 
 const { autoUpdater } = electronUpdater;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,9 +62,23 @@ const UPDATE_COMMAND_USER_IDLE_SEC = 5;
 const RENDERER_QUERY_TIMEOUT_MS = 1_500;
 const INSTALL_QUIT_GUARD_MS = 15_000;
 const DESKTOP_TOKEN_HEADER = "x-sbot-desktop-token";
+const POWER_INPUT_POLL_MS = 250;
+const POWER_SNAPSHOT_POLL_MS = 1_000;
+const POWER_COUNTDOWN_MS = 60_000;
+const POWER_STOPPED_VISIBLE_MS = 5_000;
+const POWER_WINDOW_READY_TIMEOUT_MS = 3_000;
+const POWER_HEARTBEAT_TIMEOUT_MS = 3_500;
+const POWER_SNAPSHOT_TIMEOUT_MS = 2_500;
 const dataDir = process.env.SBOT_DATA_DIR || path.join(app.getPath("userData"), "sbot-data");
 const desktopUpdateFile = path.join(dataDir, "desktop-update.json");
+const desktopPowerFile = path.join(dataDir, "desktop-power.json");
 const testMode = process.env.SBOT_DESKTOP_TEST === "1";
+// 仅完整隔离的桌面自检环境才能加速倒计时、替换空闲源；正式运行永远走真实时钟与真实活动。
+const powerTestMode = testMode && process.env.SBOT_POWER_TEST === "1";
+const powerTestCountdownMs = powerTestMode ? Math.max(1_000, Number(process.env.SBOT_POWER_TEST_COUNTDOWN_MS) || 8_000) : 0;
+const powerTestIdleSeconds = powerTestMode && process.env.SBOT_POWER_TEST_IDLE_SEC !== undefined
+  ? Math.max(0, Number(process.env.SBOT_POWER_TEST_IDLE_SEC) || 0)
+  : null;
 
 let backendChild = null;
 let mainWindow = null;
@@ -80,6 +104,23 @@ let updateRetryAttempt = 0;
 let lastUpdateFailureHandledAt = 0;
 let requestUpdateCheck = null;
 let draftQuerySeq = 0;
+let powerConfig = { ...POWER_DEFAULT_CONFIG };
+let powerWindow = null;
+let powerWindowReady = false;
+let powerWindowHeartbeatAt = 0;
+let powerRound = null;
+let powerTickTimer = null;
+let powerTickRunning = false;
+let powerSnapshot = null;
+let powerSnapshotPending = null;
+let powerStream = null;
+let powerStreamConnected = false;
+let powerStreamRetryTimer = null;
+let powerLastTickMono = 0;
+let powerLastTickWall = 0;
+let powerCommitInProgress = false;
+let powerShutdownCommitted = false;
+let powerUnavailableLogged = false;
 const pendingDraftQueries = new Map();
 let downloadPrefs = { path: "下载", ask: true };
 let windowPrefs = { launch: false, minimize: true };
@@ -195,6 +236,77 @@ function saveDesktopUpdateState() {
   } catch (error) {
     logDesktop("desktop_update.state_save_failed", { error: String(error?.stack || error) });
   }
+}
+
+function loadPowerConfig() {
+  try {
+    const parsed = JSON.parse(readFileSync(desktopPowerFile, "utf8"));
+    powerConfig = normalizePowerConfig(parsed);
+  } catch {
+    powerConfig = { ...POWER_DEFAULT_CONFIG };
+  }
+  logDesktop("power.config_loaded", {
+    enabled: powerConfig.enabled,
+    start: powerConfig.start,
+    end: powerConfig.end,
+    idleMinutes: powerConfig.idleMinutes,
+    skippedPeriod: powerConfig.skippedPeriod,
+    attemptedPeriod: powerConfig.attemptedPeriod,
+  });
+}
+
+function savePowerConfig() {
+  mkdirSync(dataDir, { recursive: true });
+  const tmp = `${desktopPowerFile}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(powerConfig, null, 2)}\n`, "utf8");
+  renameSync(tmp, desktopPowerFile);
+}
+
+/** 配置落盘失败：停用本进程并明确告诉主窗口未保存，不 silently 继续武装。 */
+function failPowerConfigWrite(error, action) {
+  logDesktop("power.config_save_failed", { action, error: String(error?.stack || error) });
+  powerConfig = { ...powerConfig, enabled: false, skippedPeriod: "", attemptedPeriod: "" };
+  try {
+    savePowerConfig();
+  } catch (second) {
+    logDesktop("power.config_save_retry_failed", { error: String(second?.stack || second) });
+  }
+  stopPowerMonitor();
+  notifyMainWindow("空闲关机设置未保存，已停用");
+}
+
+function notifyMainWindow(message) {
+  if (!message || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  if (mainWindow.webContents.isLoading()) return;
+  mainWindow.webContents.send("power:message", { message });
+}
+
+function currentPowerPeriod(now = new Date()) {
+  return powerPeriodFor(now, powerConfig);
+}
+
+function powerIdleSeconds() {
+  if (powerTestIdleSeconds !== null) return powerTestIdleSeconds;
+  try {
+    return powerMonitor.getSystemIdleTime();
+  } catch {
+    return -1;
+  }
+}
+
+/** 本地交互会话是否可确认未锁屏；无法可靠确认时禁止开始/继续/提交。 */
+function powerSessionUnlocked() {
+  if (process.platform !== "win32") return false;
+  try {
+    const state = powerMonitor.getSystemIdleState(1);
+    return state !== "locked" && state !== "unknown";
+  } catch {
+    return false;
+  }
+}
+
+function powerCountdownMs() {
+  return powerTestCountdownMs || POWER_COUNTDOWN_MS;
 }
 
 async function startBackend() {
@@ -923,6 +1035,13 @@ async function installReadyUpdate(source, existingRequestId) {
     logDesktop("update.install_ignored", { reason: "install_in_progress", source });
     return false;
   }
+  if (powerCommitInProgress || powerShutdownCommitted) {
+    logDesktop("update.install_ignored", { reason: "power_shutdown_committed", source });
+    sendCommandResult({ ok: false, code: "power_shutdown_committed", message: "正在执行空闲关机，未更新" });
+    return false;
+  }
+  // 更新进入安装准备即撤销当前倒计时，避免关机与重启竞争。
+  if (powerRound) abortPowerRound("update_install", { showStopped: false });
   if (!app.isPackaged) {
     logDesktop("update.install_ignored", { reason: "not_packaged", source });
     return false;
@@ -1040,6 +1159,551 @@ function startIdleMonitor() {
     void autoIdleTick();
   }, UPDATE_IDLE_POLL_MS);
   logDesktop("update.idle_monitor_started", { intervalMs: UPDATE_IDLE_POLL_MS });
+}
+
+// ------------------------------------------------------------------
+// 空闲关机（Windows 本机桌面壳唯一决策者）
+// ------------------------------------------------------------------
+
+function syncPowerMonitor() {
+  if (powerConfig.enabled) {
+    startPowerMonitor();
+  } else {
+    stopPowerMonitor();
+  }
+}
+
+function startPowerMonitor() {
+  if (powerTickTimer) return;
+  powerLastTickMono = performance.now();
+  powerLastTickWall = Date.now();
+  powerTickTimer = setInterval(() => {
+    void powerTick();
+  }, POWER_INPUT_POLL_MS);
+  connectPowerStream();
+  logDesktop("power.monitor_started", { intervalMs: POWER_INPUT_POLL_MS, test: powerTestMode });
+}
+
+function stopPowerMonitor() {
+  if (powerTickTimer) {
+    clearInterval(powerTickTimer);
+    powerTickTimer = null;
+  }
+  abortPowerRound("monitor_stopped", { showStopped: false });
+  closePowerWindow();
+  closePowerStream();
+  powerSnapshot = null;
+  powerSnapshotPending = null;
+  logDesktop("power.monitor_stopped");
+}
+
+function connectPowerStream() {
+  if (!powerConfig.enabled || !backendDesktopToken || powerStream) return;
+  let socket;
+  try {
+    socket = new WebSocket(`ws://${host}:${port}/api/watch`, {
+      headers: { [DESKTOP_TOKEN_HEADER]: backendDesktopToken },
+      handshakeTimeout: 5_000,
+    });
+  } catch (error) {
+    logDesktop("power.stream_connect_failed", { error: String(error?.stack || error) });
+    schedulePowerStreamRetry();
+    return;
+  }
+  powerStream = socket;
+  socket.on("open", () => {
+    powerStreamConnected = true;
+    logDesktop("power.stream_open");
+  });
+  socket.on("message", (data) => {
+    let message;
+    try {
+      message = JSON.parse(String(data));
+    } catch {
+      return;
+    }
+    if (!message || typeof message !== "object") return;
+    if (message.type === "ping") return;
+    if (!message.event) {
+      if (message.type === "resync") powerOnBackendChange("resync");
+      return;
+    }
+    powerOnBackendEvent(message.event);
+  });
+  socket.on("close", () => {
+    if (powerStream === socket) powerStream = null;
+    powerStreamConnected = false;
+    if (powerRound) abortPowerRound("stream_closed", { showStopped: false });
+    schedulePowerStreamRetry();
+    logDesktop("power.stream_closed");
+  });
+  socket.on("error", (error) => {
+    logDesktop("power.stream_error", { error: String(error?.message || error) });
+  });
+}
+
+function schedulePowerStreamRetry() {
+  if (!powerConfig.enabled || powerStreamRetryTimer) return;
+  powerStreamRetryTimer = setTimeout(() => {
+    powerStreamRetryTimer = null;
+    connectPowerStream();
+  }, 2_000);
+  powerStreamRetryTimer.unref?.();
+}
+
+function closePowerStream() {
+  if (powerStreamRetryTimer) {
+    clearTimeout(powerStreamRetryTimer);
+    powerStreamRetryTimer = null;
+  }
+  const socket = powerStream;
+  powerStream = null;
+  powerStreamConnected = false;
+  if (socket) {
+    try {
+      socket.close();
+    } catch {
+      // 已断开
+    }
+  }
+}
+
+/** 后端任何一个事件都让当前轮失效；任务刚开始/刚结束的瞬时工作也能被序号变化捕获。 */
+function powerOnBackendEvent(event) {
+  powerSnapshot = null;
+  if (powerRound && (powerRound.phase === "arming" || powerRound.phase === "counting")) {
+    logDesktop("power.backend_event", { type: typeof event?.type === "string" ? event.type : "", botId: event?.botId });
+    abortPowerRound("backend_event", { showStopped: true });
+  }
+}
+
+function powerOnBackendChange(reason) {
+  powerSnapshot = null;
+  if (powerRound) abortPowerRound(reason, { showStopped: false });
+}
+
+async function fetchPowerSnapshot() {
+  if (!backendDesktopToken) {
+    if (!powerUnavailableLogged) {
+      powerUnavailableLogged = true;
+      logDesktop("power.unavailable", { reason: "backend_not_managed" });
+    }
+    return null;
+  }
+  powerUnavailableLogged = false;
+  try {
+    const data = await desktopApiFetch("/__desktop/power/idle", { timeoutMs: POWER_SNAPSHOT_TIMEOUT_MS });
+    return { data, atMono: performance.now(), atWall: Date.now() };
+  } catch (error) {
+    logDesktop("power.snapshot_failed", { error: String(error?.stack || error) });
+    return null;
+  }
+}
+
+async function refreshPowerSnapshot(force = false) {
+  const nowMono = performance.now();
+  if (!force && powerSnapshot && nowMono - powerSnapshot.atMono < POWER_SNAPSHOT_POLL_MS) return powerSnapshot;
+  if (powerSnapshotPending) return powerSnapshotPending;
+  const request = fetchPowerSnapshot();
+  powerSnapshotPending = request;
+  try {
+    const result = await request;
+    if (result) powerSnapshot = result;
+    return result;
+  } finally {
+    if (powerSnapshotPending === request) powerSnapshotPending = null;
+  }
+}
+
+function powerWindowState() {
+  if (!powerRound) return { phase: "idle", secondsLeft: 0 };
+  if (powerRound.phase === "counting") {
+    const left = (powerRound.endsMono - performance.now()) / 1000;
+    return { phase: "counting", secondsLeft: Math.max(0, left) };
+  }
+  return { phase: powerRound.phase === "skipped" ? "skipped" : powerRound.phase === "stopped" ? "stopped" : "idle", secondsLeft: 0 };
+}
+
+function pushPowerState() {
+  if (!powerWindow || powerWindow.isDestroyed()) return;
+  if (powerWindow.webContents.isDestroyed() || powerWindow.webContents.isLoading()) return;
+  powerWindow.webContents.send("power:state", powerWindowState());
+}
+
+function powerWindowBounds() {
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const area = display.workArea;
+  const width = Math.min(360, Math.max(280, area.width - 40));
+  const height = 190;
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+function ensurePowerWindow() {
+  if (powerWindow && !powerWindow.isDestroyed()) return powerWindow;
+  powerWindowReady = false;
+  powerWindowHeartbeatAt = 0;
+  const bounds = powerWindowBounds();
+  powerWindow = new BrowserWindow({
+    ...bounds,
+    frame: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    show: false,
+    title: "Sbot",
+    autoHideMenuBar: true,
+    skipTaskbar: false,
+    alwaysOnTop: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181a1f" : "#fafbfc",
+    webPreferences: {
+      preload: path.join(appDir, "preload-power.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  powerWindow.setAlwaysOnTop(true, "floating");
+  const thisWindow = powerWindow;
+  powerWindow.on("closed", () => {
+    // 已被主动关闭或替换的窗口不再反向撤销新一轮
+    if (powerWindow !== thisWindow) return;
+    powerWindow = null;
+    powerWindowReady = false;
+    powerWindowHeartbeatAt = 0;
+    if (powerRound) abortPowerRound("window_closed", { showStopped: false });
+  });
+  powerWindow.on("unresponsive", () => abortPowerRound("window_unresponsive", { showStopped: false }));
+  powerWindow.webContents.on("render-process-gone", () => abortPowerRound("window_gone", { showStopped: false }));
+  powerWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  powerWindow.webContents.on("will-navigate", (event, url) => {
+    if (url === powerWindow?.webContents.getURL()) return;
+    event.preventDefault();
+  });
+  powerWindow.webContents.on("did-finish-load", () => pushPowerState());
+  powerWindow.once("ready-to-show", () => {
+    if (powerWindow && !powerWindow.isDestroyed()) powerWindow.showInactive();
+    tryStartPowerCountdown();
+  });
+  void powerWindow.loadFile(path.join(appDir, "countdown.html"));
+  logDesktop("power.window_open", bounds);
+  return powerWindow;
+}
+
+function closePowerWindow() {
+  const win = powerWindow;
+  powerWindow = null;
+  powerWindowReady = false;
+  powerWindowHeartbeatAt = 0;
+  if (win && !win.isDestroyed()) {
+    logDesktop("power.window_close");
+    win.close();
+  }
+}
+
+function powerWindowHealthy() {
+  if (!powerWindow || powerWindow.isDestroyed() || !powerWindowReady) return false;
+  if (!powerWindow.isVisible() || powerWindow.isMinimized()) return false;
+  return performance.now() - powerWindowHeartbeatAt <= POWER_HEARTBEAT_TIMEOUT_MS;
+}
+
+function cursorInsidePowerWindow() {
+  if (!powerWindow || powerWindow.isDestroyed()) return false;
+  const point = screen.getCursorScreenPoint();
+  const bounds = powerWindow.getBounds();
+  return point.x >= bounds.x && point.x < bounds.x + bounds.width && point.y >= bounds.y && point.y < bounds.y + bounds.height;
+}
+
+function abortPowerRound(reason, { showStopped = true, keepWindow = false } = {}) {
+  if (!powerRound) {
+    if (!showStopped && !keepWindow) closePowerWindow();
+    return;
+  }
+  const previous = powerRound;
+  const canShow = showStopped && (previous.phase === "counting" || previous.phase === "stopped" || previous.phase === "skipped");
+  powerRound = canShow
+    ? { id: previous.id, phase: "stopped", periodKey: previous.periodKey, stopUntilMono: performance.now() + POWER_STOPPED_VISIBLE_MS }
+    : null;
+  powerSnapshot = null;
+  if (canShow) {
+    ensurePowerWindow();
+    pushPowerState();
+  } else if (!keepWindow) {
+    closePowerWindow();
+  }
+  logDesktop("power.round_aborted", { reason, phase: previous.phase, shown: canShow });
+}
+
+function powerTrackConditions({ allowCommitting = false } = {}) {
+  if (!powerConfig.enabled || powerShutdownCommitted) return { ok: false, reason: "disabled" };
+  if (!allowCommitting && powerCommitInProgress) return { ok: false, reason: "committing" };
+  const period = currentPowerPeriod();
+  if (!period) return { ok: false, reason: "outside_period" };
+  if (period.key === powerConfig.skippedPeriod) return { ok: false, reason: "skipped" };
+  if (period.key === powerConfig.attemptedPeriod) return { ok: false, reason: "attempted" };
+  if (!powerSessionUnlocked()) return { ok: false, reason: "locked_or_unknown" };
+  if (installInProgress) return { ok: false, reason: "update_installing" };
+  if (isQuitting) return { ok: false, reason: "quitting" };
+  const idle = powerIdleSeconds();
+  if (idle < requiredIdleSeconds(powerConfig)) return { ok: false, reason: "user_active" };
+  return { ok: true, period, idle };
+}
+
+async function maybeStartPowerRound() {
+  if (powerRound || powerWindow || powerCommitInProgress || powerShutdownCommitted) return;
+  const tracked = powerTrackConditions();
+  if (!tracked.ok) return;
+  if (!powerStreamConnected) return;
+  const snapshot = await refreshPowerSnapshot(true);
+  if (!powerRound && !powerWindow) {
+    if (!snapshot || !isPowerSnapshotIdle(snapshot.data)) return;
+    const after = powerTrackConditions();
+    if (!after.ok || after.period.key !== tracked.period.key) return;
+    if (!powerStreamConnected) return;
+    const id = randomUUID();
+    powerRound = {
+      id,
+      phase: "arming",
+      periodKey: tracked.period.key,
+      baseSeq: snapshot.data.activitySeq,
+      generation: snapshot.data.generation,
+      createdMono: performance.now(),
+      stopUntilMono: 0,
+    };
+    ensurePowerWindow();
+    pushPowerState();
+    logDesktop("power.round_arming", { periodKey: tracked.period.key, baseSeq: snapshot.data.activitySeq });
+  }
+}
+
+function tryStartPowerCountdown() {
+  if (!powerRound || powerRound.phase !== "arming") return;
+  if (!powerWindowReady) return;
+  if (!powerWindow || powerWindow.isDestroyed() || !powerWindow.isVisible() || powerWindow.isMinimized()) return;
+  const tracked = powerTrackConditions();
+  if (!tracked.ok || tracked.period.key !== powerRound.periodKey) {
+    abortPowerRound(`ready_check:${tracked.reason}`, { showStopped: true });
+    return;
+  }
+  if (!powerStreamConnected || !powerWindowHealthy()) {
+    abortPowerRound("ready_not_healthy", { showStopped: false });
+    return;
+  }
+  const started = performance.now();
+  powerRound = {
+    ...powerRound,
+    phase: "counting",
+    startedMono: started,
+    endsMono: started + powerCountdownMs(),
+  };
+  logDesktop("power.countdown_start", { periodKey: powerRound.periodKey, countdownMs: powerCountdownMs() });
+  pushPowerState();
+}
+
+async function checkPowerSnapshotForRound(roundId, { commit = false } = {}) {
+  const snapshot = await refreshPowerSnapshot(true);
+  if (!powerRound || powerRound.id !== roundId) return { ok: false, reason: "round_changed" };
+  if (!snapshot) return { ok: false, reason: "snapshot_failed" };
+  if (!isPowerSnapshotIdle(snapshot.data)) return { ok: false, reason: "task_active" };
+  if (snapshot.data.generation !== powerRound.generation) return { ok: false, reason: "backend_changed" };
+  if (snapshot.data.activitySeq !== powerRound.baseSeq) return { ok: false, reason: "activity_changed" };
+  return { ok: true };
+}
+
+async function commitPowerShutdown() {
+  if (!powerRound || powerRound.phase !== "counting" || powerCommitInProgress || powerShutdownCommitted) return;
+  const round = powerRound;
+  powerRound = { ...round, phase: "committing" };
+  powerCommitInProgress = true;
+  let failed = null;
+  try {
+    const checked = await checkPowerSnapshotForRound(round.id, { commit: true });
+    if (!checked.ok) {
+      failed = checked.reason;
+    } else {
+      const tracked = powerTrackConditions({ allowCommitting: true });
+      if (!tracked.ok || tracked.period.key !== round.periodKey) failed = tracked.reason || "period_changed";
+      else if (!powerStreamConnected) failed = "stream_closed";
+      else if (!powerWindowHealthy()) failed = "window_unhealthy";
+      else if (powerIdleSeconds() < requiredIdleSeconds(powerConfig)) failed = "user_active";
+      else if (!powerSessionUnlocked()) failed = "locked_or_unknown";
+      else if (installInProgress) failed = "update_installing";
+      else if (isQuitting) failed = "quitting";
+    }
+    if (!failed) {
+      // 提交前先锁存本时段已尝试，失败、受阻或结果未知都不自动重发。
+      powerConfig = { ...powerConfig, attemptedPeriod: round.periodKey };
+      try {
+        savePowerConfig();
+      } catch (error) {
+        failPowerConfigWrite(error, "attempt_latch");
+        failed = "attempt_latch_failed";
+      }
+    }
+    if (failed) {
+      logDesktop("power.commit_aborted", { reason: failed, periodKey: round.periodKey });
+      powerRound = null;
+      closePowerWindow();
+      return;
+    }
+    powerShutdownCommitted = true;
+    closePowerWindow();
+    logDesktop("power.shutdown_commit", {
+      periodKey: round.periodKey,
+      allowReal: process.env[POWER_REAL_ENV] === "1",
+      packaged: app.isPackaged,
+      test: testMode,
+    });
+    const result = await performShutdownAction({
+      platform: process.platform,
+      packaged: app.isPackaged,
+      testMode,
+      allowReal: process.env[POWER_REAL_ENV] === "1",
+      dataDir,
+      periodKey: round.periodKey,
+    });
+    if (!result.ok) {
+      powerShutdownCommitted = false;
+      logDesktop("power.shutdown_failed", { code: result.code, message: result.message, dryRun: result.dryRun === true });
+    } else {
+      logDesktop("power.shutdown_requested", { dryRun: result.dryRun === true });
+      if (result.dryRun) powerShutdownCommitted = false;
+    }
+    powerRound = null;
+  } finally {
+    powerCommitInProgress = false;
+  }
+}
+
+function skipPowerPeriod(source) {
+  const period = currentPowerPeriod();
+  if (!period) return false;
+  const keepWindow = !!powerWindow && !powerWindow.isDestroyed();
+  abortPowerRound("skipped", { showStopped: false, keepWindow });
+  powerConfig = { ...powerConfig, skippedPeriod: period.key };
+  try {
+    savePowerConfig();
+  } catch (error) {
+    failPowerConfigWrite(error, "skip");
+    return false;
+  }
+  powerRound = {
+    id: randomUUID(),
+    phase: "skipped",
+    periodKey: period.key,
+    stopUntilMono: performance.now() + POWER_STOPPED_VISIBLE_MS,
+  };
+  if (!keepWindow) ensurePowerWindow();
+  pushPowerState();
+  logDesktop("power.skip_period", { periodKey: period.key, source });
+  return true;
+}
+
+async function powerTick() {
+  if (powerTickRunning) return;
+  powerTickRunning = true;
+  try {
+    if (!powerConfig.enabled) {
+      if (powerRound) abortPowerRound("disabled", { showStopped: false });
+      return;
+    }
+    const mono = performance.now();
+    const wall = Date.now();
+    const monoGap = powerLastTickMono ? mono - powerLastTickMono : 0;
+    const wallGap = powerLastTickWall ? wall - powerLastTickWall : 0;
+    if (monoGap > 3_000 || wallGap > 3_000 || Math.abs(wallGap - monoGap) > 2_000) {
+      abortPowerRound("timer_gap", { showStopped: false });
+      powerSnapshot = null;
+      logDesktop("power.timer_gap", { monoGap, wallGap });
+    }
+    powerLastTickMono = mono;
+    powerLastTickWall = wall;
+
+    if (powerRound && (powerRound.phase === "stopped" || powerRound.phase === "skipped")) {
+      const idleSec = powerIdleSeconds();
+      if (idleSec >= 0 && idleSec < 1) powerRound.stopUntilMono = mono + POWER_STOPPED_VISIBLE_MS;
+      const inside = cursorInsidePowerWindow();
+      if (!inside && idleSec >= 5 && mono >= powerRound.stopUntilMono) {
+        logDesktop("power.stopped_window_close", { phase: powerRound.phase });
+        powerRound = null;
+        closePowerWindow();
+      } else {
+        pushPowerState();
+      }
+      return;
+    }
+
+    const period = currentPowerPeriod();
+    if (!period) {
+      if (powerRound) abortPowerRound("period_end", { showStopped: false });
+      return;
+    }
+    if (powerRound && powerRound.periodKey !== period.key) {
+      abortPowerRound("period_changed", { showStopped: false });
+      return;
+    }
+    if (period.key === powerConfig.skippedPeriod || period.key === powerConfig.attemptedPeriod) {
+      if (powerRound) abortPowerRound("period_exhausted", { showStopped: false });
+      return;
+    }
+    if (!powerSessionUnlocked()) {
+      if (powerRound) abortPowerRound("session_locked", { showStopped: false });
+      return;
+    }
+
+    if (!powerRound) {
+      if (!powerWindow) await maybeStartPowerRound();
+      return;
+    }
+
+    if (powerRound.phase === "arming") {
+      if (mono - powerRound.createdMono > POWER_WINDOW_READY_TIMEOUT_MS + 2_000) {
+        abortPowerRound("window_ready_timeout", { showStopped: false });
+      }
+      return;
+    }
+
+    if (powerRound.phase === "counting") {
+      const idleSec = powerIdleSeconds();
+      if (idleSec < 0 || idleSec < requiredIdleSeconds(powerConfig)) {
+        abortPowerRound("input", { showStopped: true });
+        return;
+      }
+      if (!powerWindowHealthy()) {
+        abortPowerRound("window_health", { showStopped: false });
+        return;
+      }
+      if (mono >= powerRound.endsMono) {
+        await commitPowerShutdown();
+        return;
+      }
+      const roundId = powerRound.id;
+      powerRound.snapshotChecking = powerRound.snapshotChecking === true;
+      if (!powerRound.snapshotChecking && mono - (powerRound.lastSnapshotMono || 0) >= POWER_SNAPSHOT_POLL_MS) {
+        powerRound.lastSnapshotMono = mono;
+        powerRound.snapshotChecking = true;
+        void (async () => {
+          try {
+            const checked = await checkPowerSnapshotForRound(roundId);
+            if (!checked.ok) abortPowerRound(checked.reason, { showStopped: true });
+          } finally {
+            if (powerRound && powerRound.id === roundId) powerRound.snapshotChecking = false;
+          }
+        })();
+      }
+      pushPowerState();
+    }
+  } catch (error) {
+    logDesktop("power.tick_failed", { error: String(error?.stack || error) });
+    abortPowerRound("tick_failed", { showStopped: false });
+  } finally {
+    powerTickRunning = false;
+  }
 }
 
 function scheduleUpdateRetry() {
@@ -1507,6 +2171,105 @@ ipcMain.on("update:close-window", (event) => {
   }
 });
 
+function isTrustedPowerWindowSender(event) {
+  if (!powerWindow || powerWindow.isDestroyed()) return false;
+  if (event.sender !== powerWindow.webContents) return false;
+  const frame = event.senderFrame;
+  if (!frame || frame !== powerWindow.webContents.mainFrame) return false;
+  try {
+    const url = new URL(frame.url);
+    return url.protocol === "file:" && path.basename(decodeURIComponent(url.pathname)) === "countdown.html";
+  } catch {
+    return false;
+  }
+}
+
+function powerPublicConfig() {
+  return {
+    enabled: powerConfig.enabled,
+    start: powerConfig.start,
+    end: powerConfig.end,
+    idleMinutes: powerConfig.idleMinutes,
+    skippedPeriod: powerConfig.skippedPeriod,
+    attemptedPeriod: powerConfig.attemptedPeriod,
+    supported: process.platform === "win32",
+    backendAvailable: !!backendDesktopToken,
+  };
+}
+
+function registerPowerIpc() {
+  ipcMain.handle("power:get-config", (event) => {
+    if (!isTrustedMainWindowSender(event)) {
+      return { ok: false, code: "untrusted_sender", message: "无法确认来源，未读取空闲关机设置" };
+    }
+    return { ok: true, config: powerPublicConfig() };
+  });
+  ipcMain.handle("power:set-config", (event, payload) => {
+    if (!isTrustedMainWindowSender(event)) {
+      return { ok: false, code: "untrusted_sender", message: "仅本机桌面窗口可修改空闲关机设置" };
+    }
+    if (!mainWindowFocused() || !hasRecentLocalUserAction()) {
+      return { ok: false, code: "no_user_action", message: "未检测到本机窗口操作，未修改空闲关机设置" };
+    }
+    const raw = {
+      enabled: payload?.config?.enabled,
+      start: payload?.config?.start,
+      end: payload?.config?.end,
+      idleMinutes: payload?.config?.idleMinutes,
+      skippedPeriod: powerConfig.skippedPeriod,
+      attemptedPeriod: powerConfig.attemptedPeriod,
+    };
+    const validated = validatePowerConfig(raw);
+    if (!validated.ok) {
+      return { ok: false, code: "invalid_config", message: `空闲关机设置无效（${validated.reason}）` };
+    }
+    if (!powerConfig.enabled && validated.config.enabled && payload?.confirmed !== true) {
+      return { ok: false, code: "confirmation_required", message: "启用空闲关机需要先确认影响整机" };
+    }
+    if (payload?.config?.start !== powerConfig.start || payload?.config?.end !== powerConfig.end) {
+      validated.config.skippedPeriod = "";
+      validated.config.attemptedPeriod = "";
+    }
+    if (!validated.config.enabled) {
+      validated.config.skippedPeriod = "";
+      validated.config.attemptedPeriod = "";
+    }
+    const previous = powerConfig;
+    powerConfig = validated.config;
+    abortPowerRound("settings_changed", { showStopped: false });
+    try {
+      savePowerConfig();
+    } catch (error) {
+      powerConfig = previous;
+      failPowerConfigWrite(error, "settings");
+      return { ok: false, code: "save_failed", message: "空闲关机设置未保存，已停用" };
+    }
+    syncPowerMonitor();
+    logDesktop("power.config", { config: powerPublicConfig(), source: "settings" });
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send("power:config-changed", powerPublicConfig());
+    }
+    return { ok: true, config: powerPublicConfig() };
+  });
+  ipcMain.on("power:ready", (event) => {
+    if (!isTrustedPowerWindowSender(event)) return;
+    if (!powerRound || powerRound.phase !== "arming") return;
+    powerWindowReady = true;
+    powerWindowHeartbeatAt = performance.now();
+    logDesktop("power.window_ready");
+    tryStartPowerCountdown();
+  });
+  ipcMain.on("power:heartbeat", (event) => {
+    if (!isTrustedPowerWindowSender(event)) return;
+    powerWindowHeartbeatAt = performance.now();
+  });
+  ipcMain.on("power:skip", (event) => {
+    if (!isTrustedPowerWindowSender(event)) return;
+    if (!skipPowerPeriod("window")) logDesktop("power.skip_rejected");
+  });
+}
+
+registerPowerIpc();
 const gotLock = app.requestSingleInstanceLock();
 if (process.platform === "win32") app.setAppUserModelId("com.fukcrz.sbot");
 if (!gotLock) {
@@ -1525,8 +2288,9 @@ if (!gotLock) {
       setupDownloads();
       await loadWindowPrefs();
       loadDesktopUpdateState();
+      loadPowerConfig();
       const loginStart = launchedAtLogin();
-      if (testMode) {
+      if (testMode && process.env.SBOT_CAPTURE !== "0") {
         const win = createWindow();
         // 自检截图模式：按需加载，正常启动不加载这段代码
         const { runTestCapture } = await import("./capture.js");
@@ -1536,12 +2300,28 @@ if (!gotLock) {
         app.exit(0);
         return;
       }
+      if (testMode) logDesktop("test.capture_skipped", { reason: "SBOT_CAPTURE=0" });
       createTray();
       // 登录启动且允许驻留托盘（托盘可用）时只起后台，不弹窗；用户从托盘或再次启动唤起
       const startHidden = loginStart && windowPrefs.minimize && !!tray;
       createWindow({ show: !startHidden });
       if (startHidden) logDesktop("app.login_start_hidden");
       setupUpdater();
+      syncPowerMonitor();
+      powerMonitor.on("lock-screen", () => powerOnBackendChange("lock_screen"));
+      powerMonitor.on("suspend", () => powerOnBackendChange("suspend"));
+      powerMonitor.on("unlock-screen", () => {
+        powerLastTickMono = performance.now();
+        powerLastTickWall = Date.now();
+        powerSnapshot = null;
+        powerOnBackendChange("unlock_screen");
+      });
+      powerMonitor.on("resume", () => {
+        powerLastTickMono = performance.now();
+        powerLastTickWall = Date.now();
+        powerSnapshot = null;
+        powerOnBackendChange("resume");
+      });
       void verifyPendingUpdateOnStartup().catch((error) => {
         logDesktop("update.verify_failed", { error: String(error?.stack || error) });
       });
@@ -1557,6 +2337,7 @@ if (!gotLock) {
 
   app.on("before-quit", () => {
     isQuitting = true;
+    stopPowerMonitor();
     stopBackend();
   });
 }

@@ -84,6 +84,23 @@ export interface SbotService {
       error?: string;
     }>;
   }>;
+  /** 空闲关机用的只读活动快照：覆盖真实待执行项，查询失败按忙碌处理 */
+  getPowerActivity(): Promise<{
+    idle: boolean;
+    generation: string;
+    activitySeq: number;
+    bots: Array<{
+      botId: string;
+      rootBusy: boolean;
+      queuedSubmissions: number;
+      runningWorkers: number;
+      activeTasks: number;
+      compactionActive: boolean;
+      schedulerPending: number;
+      routineDue: number;
+      error?: string;
+    }>;
+  }>;
   // ---- Bot ----
   listBots(includeArchived?: boolean): BotSummary[];
   /** 同服务内手动排序：把 botId 插到 beforeId 之前（null 为末尾），返回重排后的全部摘要 */

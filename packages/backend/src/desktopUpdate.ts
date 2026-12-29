@@ -40,4 +40,8 @@ export function registerDesktopUpdateRoutes(
   app.get("/__desktop/update/idle", { preHandler: guard }, async () => {
     return service.getDesktopActivity();
   });
+  // 空闲关机的独立快照：只读，不改更新空闲语义，也不提供触发/取消接口。
+  app.get("/__desktop/power/idle", { preHandler: guard }, async () => {
+    return service.getPowerActivity();
+  });
 }
