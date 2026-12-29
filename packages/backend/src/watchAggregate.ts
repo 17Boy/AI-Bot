@@ -333,7 +333,8 @@ function acceptClient(state: AggregateState, ws: WebSocket, url: URL, principal:
       closeClient(client, 4401, "session_expired");
       return;
     }
-    sendIfOpen(ws, JSON.stringify({ type: "ping" }));
+    // ping 带上当前聚合序号：客户端据此发现「ping 正常到、业务事件却丢了」的漏帧
+    sendIfOpen(ws, JSON.stringify({ type: "ping", seq: state.envelopeSeq }));
   }, PING_INTERVAL_MS);
   const client: ClientConnection = { ws, timer, principal };
   state.clients.add(client);

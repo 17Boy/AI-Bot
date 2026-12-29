@@ -9,7 +9,7 @@ import type {
  * 只在 watch.ts 的 onmessage 入口调用一次，之后的处理器拿到的都是已校验的帧。
  */
 export type WatchFrame =
-  | { kind: "ping" }
+  | { kind: "ping"; seq?: number }
   | { kind: "servers"; servers: ServerView[] }
   | { kind: "server-status"; serverId: string; online: boolean }
   | { kind: "resync"; serverId?: string }
@@ -61,7 +61,7 @@ export function parseWatchFrame(raw: unknown): WatchFrame | null {
   if (!isObject(raw)) return null;
   switch (raw.type) {
     case "ping":
-      return { kind: "ping" };
+      return { kind: "ping", ...(typeof raw.seq === "number" ? { seq: raw.seq } : {}) };
     case "servers":
       if (!Array.isArray(raw.servers)) return null;
       return { kind: "servers", servers: raw.servers as ServerView[] };
@@ -77,7 +77,9 @@ export function parseWatchFrame(raw: unknown): WatchFrame | null {
       if (!isString(raw.serverId)) return null;
       const event = parseEvent(raw.event);
       if (!event) return null;
-      return { kind: "event", serverId: raw.serverId, seq: event.seq, event };
+      // 断线续传游标用外层聚合序号（服务端 replay 按它过滤），内层 event.seq 只是事件自己的序号
+      const seq = typeof raw.seq === "number" ? raw.seq : event.seq;
+      return { kind: "event", serverId: raw.serverId, seq, event };
     }
   }
 }

@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from "react";
 import { useAppStore, currentBot } from "../../store/appStore";
+import { requestWatchCheck } from "../../api/watch";
 import { Icon } from "../../components/Icon";
 import { ChatHeader } from "./ChatHeader";
 import { ChatComposer } from "./ChatComposer";
@@ -9,6 +11,10 @@ import { ChatNotesLayer } from "./notes/ChatNotesLayer";
 import { exitNotesMode, openNotesPanel } from "./notes/actions";
 import { sendAllChatNotes } from "./notes/chatNotesSend";
 import { isTouchLayout } from "../notes/noteShared";
+
+/** 异常等待时第一次校准的延迟；之后指纹不变就按 2 倍退避，最长 60s，有进展就重置 */
+const FIRST_CHECK_MS = 10_000;
+const MAX_CHECK_MS = 60_000;
 
 export function ChatView() {
   const bot = useAppStore(currentBot) ?? null;
@@ -26,6 +32,31 @@ export function ChatView() {
     !(lastMessage && lastMessage.role === "bot");
   const { logRef, onScroll, follow, atBottom, hasNew, scrollToBottom } =
     useChatScroll(bot, messages, lastMessage, waiting);
+  // 异常等待：本地认为还在跑（可能 stream 卡住或 status 卡住），或末条停在本人消息。
+  // 看历史窗口（hasNewer）时不做，避免把正在看的窗口抢走；有进展就重置，正常流式不会触发。
+  const streaming = messages.some((m) => m.streaming);
+  const lastUser = !!lastMessage && lastMessage.role === "user";
+  const unsettled = !!bot && !bot.hasNewer && !bot.archivedAt && (bot.status === "running" || lastUser);
+  const running = bot?.status === "running";
+  // 进度指纹：新消息、新流式文字、状态变化都会改变它（并重置下面的校准退避）
+  const progressKey = bot
+    ? `${bot.id}|${bot.status}|${messages.length}|${lastMessage?.id ?? ""}|${lastMessage?.text?.length ?? 0}|${streaming}`
+    : "";
+  const calib = useRef({ key: "", count: 0 });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!unsettled) return;
+    if (calib.current.key !== progressKey) calib.current = { key: progressKey, count: 0 };
+    // 只是「末条停在本人消息」且状态已 idle（历史 Bot / 主动不回复）：只校准一次，不反复全量重拉
+    if (!running && calib.current.count >= 1) return;
+    const delay = running ? Math.min(FIRST_CHECK_MS * 2 ** calib.current.count, MAX_CHECK_MS) : FIRST_CHECK_MS;
+    const timer = setTimeout(() => {
+      calib.current.count += 1;
+      requestWatchCheck();
+      setTick((value) => value + 1);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [unsettled, running, progressKey, tick, bot?.id]);
   const returnToLatest = useAppStore((s) => s.returnToLatest);
   const restoreBot = useAppStore((s) => s.restoreBot);
   const dragActive = useFileIntake(bot?.archivedAt ? null : bot);
