@@ -58,6 +58,8 @@ const baseUrl = `http://${host}:${port}`;
 const baseOrigin = new URL(baseUrl).origin;
 const START_TIMEOUT_MS = 30_000;
 const HEALTH_POLL_MS = 300;
+const UPDATE_VERIFY_TIMEOUT_MS = 15_000;
+const UPDATE_VERIFY_RETRY_MS = 500;
 const UPDATE_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const UPDATE_RETRY_CAP_MS = 30 * 60 * 1000;
 const UPDATE_IDLE_MS = 60_000;
@@ -1024,8 +1026,16 @@ async function verifyPendingUpdateOnStartup() {
   if (current !== pending.toVersion) {
     message = `更新核验失败：当前版本 ${current}，预期 ${pending.toVersion}`;
   } else {
-    const health = await readHealth();
-    backendVersion = health && typeof health.version === "string" ? health.version : "";
+    // 刚升级重启时后端可能还在启动或瞬时连不上：短重试等它给出与安装版一致的版本号
+    let health = null;
+    const verifyDeadline = Date.now() + UPDATE_VERIFY_TIMEOUT_MS;
+    for (;;) {
+      health = await readHealth();
+      backendVersion = health && typeof health.version === "string" ? health.version : "";
+      if (health?.ok === true && backendVersion === pending.toVersion) break;
+      if (Date.now() >= verifyDeadline) break;
+      await sleep(UPDATE_VERIFY_RETRY_MS);
+    }
     if (health?.ok === true && backendVersion === pending.toVersion) {
       ok = true;
       message = `已更新至 ${pending.toVersion}`;

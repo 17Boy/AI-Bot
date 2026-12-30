@@ -319,6 +319,34 @@ export class ProviderManager {
     return typeof p.apiKey === "string" && p.apiKey.trim().length > 0;
   }
 
+  /**
+   * pi-ai 内置的预设聊天模型目录。账号登录（如 OpenAI / ChatGPT 订阅）的 /v1/models
+   * 不列出订阅版模型（GPT-6.x 系列等），这些只在内置目录里，接口为空时用它兑底。
+   */
+  private builtinCatalog(input: RuntimeProviderInput): Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }> {
+    let list: ReadonlyArray<{ id?: string; name?: string; contextWindow?: number; maxTokens?: number }> = [];
+    try {
+      list = this.builtinMap().get(input.preset)?.getModels?.() ?? [];
+    } catch {
+      list = [];
+    }
+    const seen = new Set<string>();
+    const out: Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }> = [];
+    for (const model of list) {
+      const id = typeof model?.id === "string" ? model.id : "";
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = typeof model.name === "string" && model.name.trim() ? model.name : undefined;
+      out.push({
+        id,
+        ...(name && name !== id ? { name } : {}),
+        ...(Number(model.contextWindow) > 0 ? { contextWindow: Number(model.contextWindow) } : {}),
+        ...(Number(model.maxTokens) > 0 ? { maxTokens: Number(model.maxTokens) } : {}),
+      });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
+  }
+
   async fetchProviderModels(providerId: string): Promise<Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>> {
     const input = this.getInput(providerId);
     if (!input) throw new Error(`供应商不存在：${providerId}`);
@@ -344,11 +372,16 @@ export class ProviderManager {
       if (value !== null) headers.set(name, value);
     }
     if (auth?.auth.apiKey) spec.setAuthHeaders(headers, auth.auth.apiKey);
+    const builtin = this.builtinCatalog(input);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MODEL_LIST_TIMEOUT_MS);
     try {
       const response = await fetch(`${base}${spec.listPath}`, { headers, signal: controller.signal });
-      if (!response.ok) throw new Error(`模型列表接口返回 ${response.status}`);
+      if (!response.ok) {
+        // 账号登录的订阅版模型不在 /v1/models 里，接口不认这类 token 时回退内置目录
+        if (input.authMethod === "oauth" && builtin.length) return builtin;
+        throw new Error(`模型列表接口返回 ${response.status}`);
+      }
       const body: unknown = await response.json();
       const models = new Map<string, { id: string; name?: string; contextWindow?: number; maxTokens?: number }>();
       for (const row of spec.rowsOf(body)) {
@@ -356,6 +389,7 @@ export class ProviderManager {
         const parsed = spec.parseRow(row as Record<string, unknown>);
         if (parsed.id) models.set(parsed.id, parsed);
       }
+      if (models.size === 0 && builtin.length) return builtin;
       return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") throw new Error("获取模型列表超时");
