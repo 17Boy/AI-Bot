@@ -1,7 +1,14 @@
 import { pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
+import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { createSbotService, type SbotService } from "@sbot/bot-core";
 import { createApp, resolveOptions, VERSION, type BackendOptions, type ResolvedOptions } from "./app.ts";
+
+// pi-ai 的 OAuth 流程平时按 import.meta.url 动态 import ./<flow>.ts；桌面壳把后端用 esbuild
+// 打成单文件 resources/backend.mjs 后，import.meta.url 指向 backend.mjs（不是 .js），既不会把 .ts
+// 改写成 .js，也找不到随包的流程文件，账号登录/刷新就会报 Cannot find module '.../openai-chatgpt.ts'。
+// 这里静态登记 pi-ai 自带的 OAuth 流程加载器，打包后不再走动态 import。
+registerBunOAuthFlows();
 
 export { createApp, resolveOptions, VERSION, DEFAULT_PORT, DEFAULT_HOST, DEFAULT_DATA_DIR } from "./app.ts";
 export type { BackendOptions, ResolvedOptions } from "./app.ts";

@@ -2346,7 +2346,9 @@ function registerPowerIpc() {
 
 registerPowerIpc();
 const gotLock = app.requestSingleInstanceLock();
-if (process.platform === "win32") app.setAppUserModelId("com.17boy.aibot");
+// 只在打包态绑定正式 AUMID：源码态 Electron 会把该 AUMID 写进自己的开始菜单快捷方式（Electron.lnk），
+// 与安装版 Sbot.lnk 撞 AUMID，导致点击通知时被激活到 node_modules 里的 electron.exe（Electron 默认欢迎页）
+if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId("com.17boy.aibot");
 if (!gotLock) {
   app.quit();
 } else {
