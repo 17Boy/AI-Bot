@@ -498,6 +498,12 @@ function launchedAtLogin() {
   }
 }
 
+function resolveAppIconPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, "tray.ico")
+    : path.join(__dirname, "build", "icon.ico");
+}
+
 function createTray() {
   const iconPath = app.isPackaged
     ? path.join(process.resourcesPath, "tray.ico")
@@ -537,6 +543,7 @@ function createWindow({ show = true } = {}) {
     backgroundColor: "#111214",
     autoHideMenuBar: true,
     title: "Sbot",
+    icon: resolveAppIconPath(),
     titleBarStyle: "hidden",
     webPreferences: {
       preload: path.join(appDir, "preload.cjs"),
@@ -692,6 +699,7 @@ function ensureUpdateWindow() {
     maximizable: false,
     show: false,
     title: "Sbot",
+    icon: resolveAppIconPath(),
     autoHideMenuBar: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#222222" : "#ffffff",
     webPreferences: {
@@ -1399,6 +1407,7 @@ function ensurePowerWindow() {
     minimizable: false,
     show: false,
     title: "Sbot",
+    icon: resolveAppIconPath(),
     autoHideMenuBar: true,
     skipTaskbar: false,
     alwaysOnTop: true,
