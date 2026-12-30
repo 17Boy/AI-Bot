@@ -7,13 +7,13 @@
 <p align="center">可自行部署的个人 AI 助手，在后台执行任务，在同一段对话里交付结果。</p>
 
 <p align="center">
-  <a href="https://github.com/fukcrz/sbot/releases/latest"><img src="https://img.shields.io/github/v/release/fukcrz/sbot" alt="最新版本"></a>
+  <a href="https://github.com/17Boy/AI-Bot/releases/latest"><img src="https://img.shields.io/github/v/release/17Boy/AI-Bot" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64 客户端">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D24-43853D" alt="源码运行需要 Node.js 24 或更高版本">
 </p>
 
 <p align="center">
-  <a href="https://github.com/fukcrz/sbot/releases/latest">下载 Windows 客户端</a> ·
+  <a href="https://github.com/17Boy/AI-Bot/releases/latest">下载 Windows 客户端</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#本地开发">本地开发</a> ·
   <a href="#文档">文档</a>
@@ -57,7 +57,7 @@
 
 ### 安装 Windows 客户端
 
-从 [GitHub Releases](https://github.com/fukcrz/sbot/releases/latest) 的 **Assets** 下载 `Sbot-Setup-<版本号>.exe`，按向导安装。支持 Windows x64，无需另装 Node.js。
+从 [GitHub Releases](https://github.com/17Boy/AI-Bot/releases/latest) 的 **Assets** 下载 `Sbot-Setup-<版本号>.exe`，按向导安装。支持 Windows x64，无需另装 Node.js。
 
 安装版会自动检查更新并在后台下载。点击左下角的更新入口可查看更新说明，下载完成后选择「更新并重启」。也可以在「设置 → 常规」开启「空闲时自动安装更新」（默认关闭），由客户端在没有进行中任务时自行安装重启；或在聊天输入框发送 `/update-restart` 立即更新并重启。
 
@@ -78,7 +78,7 @@
 准备 **Node.js 24 或更高版本** 和 npm，克隆仓库并安装依赖：
 
 ```bash
-git clone https://github.com/fukcrz/sbot.git
+git clone https://github.com/17Boy/AI-Bot.git
 cd sbot
 npm install --include=dev
 ```
@@ -162,7 +162,7 @@ Sbot 使用 npm workspaces。后端通过 Pi Durable 持久化每个 Bot 的会�
 
 ## 反馈与贡献
 
-欢迎通过 [GitHub Issues](https://github.com/fukcrz/sbot/issues) 报告问题或提出建议。反馈问题时请附上版本、运行环境和复现步骤，并移除日志或截图中的敏感信息。
+欢迎通过 [GitHub Issues](https://github.com/17Boy/AI-Bot/issues) 报告问题或提出建议。反馈问题时请附上版本、运行环境和复现步骤，并移除日志或截图中的敏感信息。
 
 提交 Pull Request 前请阅读 [AGENTS.md](AGENTS.md)。项目通过实际运行、接口调用和页面操作验证改动，不新增自动化测试代码。请在 PR 中说明改动及验证结果。
 

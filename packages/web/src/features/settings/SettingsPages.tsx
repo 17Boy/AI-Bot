@@ -636,11 +636,11 @@ export function AboutPage() {
         <SettingRow label="GitHub">
           <a
             className="aboutLink"
-            href="https://github.com/fukcrz/sbot"
+            href="https://github.com/17Boy/AI-Bot"
             target="_blank"
             rel="noreferrer"
           >
-            github.com/fukcrz/sbot
+            github.com/17Boy/AI-Bot
           </a>
         </SettingRow>
       </SettingGroup>

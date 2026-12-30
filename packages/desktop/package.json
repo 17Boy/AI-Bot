@@ -4,14 +4,14 @@
   "version": "0.1.24",
   "productName": "Sbot",
   "description": "Sbot Windows 客户端（Electron 壳）",
-  "author": "fukcrz",
+  "author": "17Boy",
   "type": "module",
   "main": "dist/main.mjs",
   "scripts": {
     "start": "electron main.js"
   },
   "build": {
-    "appId": "com.fukcrz.sbot",
+    "appId": "com.17boy.aibot",
     "productName": "Sbot",
     "directories": {
       "output": "../../dist/desktop",
@@ -70,8 +70,8 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "fukcrz",
-      "repo": "sbot"
+      "owner": "17Boy",
+      "repo": "AI-Bot"
     }
   }
 }

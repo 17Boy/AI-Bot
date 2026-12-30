@@ -33,7 +33,7 @@ const { autoUpdater } = electronUpdater;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 const appDir = app.isPackaged ? app.getAppPath() : __dirname;
-const RELEASES_URL = "https://github.com/fukcrz/sbot/releases/latest";
+const RELEASES_URL = "https://github.com/17Boy/AI-Bot/releases/latest";
 
 // 打包态的应用版本即安装包版本（自动更新比对的也是它）；源码态 app.getVersion() 拿不到包信息，
 // 会退回 Electron 自身版本号，改为读取桌面壳 package.json，保证关于页与后端版本都是发版号。
@@ -2337,7 +2337,7 @@ function registerPowerIpc() {
 
 registerPowerIpc();
 const gotLock = app.requestSingleInstanceLock();
-if (process.platform === "win32") app.setAppUserModelId("com.fukcrz.sbot");
+if (process.platform === "win32") app.setAppUserModelId("com.17boy.aibot");
 if (!gotLock) {
   app.quit();
 } else {
